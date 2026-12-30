@@ -375,4 +375,25 @@ object SbMusicApi {
         val resp = requestJson("GET", "/api/health", baseUrl = SbMusicConfig.desktopBridgeUrl, timeoutMs = 1_500)
         return resp?.get("ok")?.asBoolean == true
     }
+
+    /** 申请全端扫码登录会话（免登录） */
+    data class QrSession(val id: String, val payload: String)
+    data class QrStatus(val status: String, val token: String = "")
+
+    fun createQrSession(device: String = "SBmusic-MC"): QrSession? {
+        val body = JsonObject().apply { addProperty("device", device) }
+        val resp = requestJson("POST", "/api/auth/qr/create", body, timeoutMs = 8_000) ?: return null
+        if (resp.get("ok")?.asBoolean != true) return null
+        val id = getString(resp, "id")
+        val payload = getString(resp, "payload")
+        return if (id.isNotBlank() && payload.isNotBlank()) QrSession(id, payload) else null
+    }
+
+    /** 轮询扫码登录状态（免登录） */
+    fun pollQrStatus(id: String): QrStatus {
+        val resp = requestJson("GET", "/api/auth/qr/status?id=${enc(id)}", timeoutMs = 8_000) ?: return QrStatus("error")
+        val st = getString(resp, "status")
+        val tk = getString(resp, "token")
+        return QrStatus(st.ifBlank { "pending" }, tk)
+    }
 }

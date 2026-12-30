@@ -34,6 +34,16 @@ public class DangoMusicFabric implements ClientModInitializer {
                     mc.execute(() -> mc.gui.setScreen(new SbMusicConfigScreen(mc.gui.screen())));
                     return 1;
                 }))
+                .then(ClientCommands.literal("approve").executes(ctx -> {
+                    me.sorihiko.dango.party.ListenParty.INSTANCE.approvePending();
+                    ctx.getSource().sendFeedback(Component.literal("§b[SBmusic-MC] §a已同意点歌申请"));
+                    return 1;
+                }))
+                .then(ClientCommands.literal("reject").executes(ctx -> {
+                    me.sorihiko.dango.party.ListenParty.INSTANCE.rejectPending();
+                    ctx.getSource().sendFeedback(Component.literal("§b[SBmusic-MC] §c已拒绝点歌申请"));
+                    return 1;
+                }))
                 .then(ClientCommands.literal("share")
                     .then(ClientCommands.argument("code", StringArgumentType.greedyString()).executes(ctx -> {
                         String code = StringArgumentType.getString(ctx, "code");

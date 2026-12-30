@@ -41,44 +41,123 @@ internal class LoginDialog(private val screen: MusicScreen) {
     private val dual: Boolean get() = provider == MusicSource.KUGOU
 
     private var sbStatus = ""
+    @Volatile private var sbQrId = ""
+    @Volatile private var sbQrImg: java.awt.image.BufferedImage? = null
+    @Volatile private var sbQrVersion = 0
+    @Volatile private var sbQrThread: Thread? = null
+    private var sbQrUploaded = -1
+    private var sbQrTex: Texture? = null
 
     fun open() {
         showing = true
         provider = MusicSources.selected
-        sbStatus = ""
-        if (isSbMusic) return
+        if (isSbMusic) {
+            startSbQrLogin()
+            return
+        }
         if (native) NativeLogin.start(provider) else NeteaseLogin.start()
     }
 
     fun close() {
         showing = false
-        if (isSbMusic) return
+        if (isSbMusic) {
+            sbQrId = ""
+            sbQrThread?.interrupt()
+            sbQrThread = null
+            return
+        }
         if (native) NativeLogin.cancel() else NeteaseLogin.cancel()
+    }
+
+    private fun startSbQrLogin() {
+        sbStatus = "正在生成二维码..."
+        sbQrId = ""
+        sbQrImg = null
+        sbQrThread?.interrupt()
+        sbQrThread = Thread({
+            try {
+                val sess = me.sorihiko.dango.music.SbMusicApi.createQrSession("SBmusic-MC")
+                if (sess == null) {
+                    sbStatus = "暂无法生成二维码，请使用下方粘贴 Token 登录"
+                    return@Thread
+                }
+                sbQrId = sess.id
+                sbQrImg = NeteaseLogin.makeQr(sess.payload, 220)
+                sbQrVersion++
+                sbStatus = "请用已登录的 SBmusic 手机 App 扫码"
+                while (showing && sbQrId == sess.id) {
+                    Thread.sleep(2000)
+                    val st = me.sorihiko.dango.music.SbMusicApi.pollQrStatus(sess.id)
+                    when (st.status) {
+                        "scanned" -> sbStatus = "已扫码，请在手机上点击确认登录"
+                        "confirmed" -> {
+                            if (st.token.isNotBlank()) {
+                                me.sorihiko.dango.music.SbMusicConfig.token = st.token
+                                me.sorihiko.dango.music.SbMusicConfig.save()
+                                me.sorihiko.dango.music.SbMusicApi.refreshUser()
+                                sbStatus = "登录成功！"
+                                showing = false
+                                Library.refreshAll()
+                            }
+                            return@Thread
+                        }
+                        "expired" -> {
+                            sbStatus = "二维码已过期，请点击刷新"
+                            return@Thread
+                        }
+                    }
+                }
+            } catch (_: InterruptedException) {
+            } catch (_: Exception) {
+                sbStatus = "扫码服务连接异常，可使用粘贴 Token 登录"
+            }
+        }, "SBmusic-QR").apply { isDaemon = true; start() }
     }
 
     private fun drawSbMusicLogin() {
         val ctx = ui.ctx
         ctx.drawShape(LayoutBounds(0f, 0f, ui.lw, ui.lh), ShapeStyle(Color(0f, 0f, 0f, 0.48f)))
-        val w = 340f
-        val h = 210f
+        val w = 320f
+        val h = 368f
         val box = LayoutBounds((ui.lw - w) / 2f, (ui.lh - h) / 2f, w, h)
         Theme.drawPanel(ctx, box, Theme.WINDOW_RADIUS, shadow = Theme.DIALOG_SHADOW)
 
-        ui.text("登录 SBmusic", box.x + 20f, box.y + 20f, 18f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
+        ui.text("扫码登录 SBmusic", box.x + 20f, box.y + 18f, 17f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
         val closeB = LayoutBounds(box.right - 38f, box.y + 14f, 24f, 24f)
         ctx.drawShape(closeB, ShapeStyle(if (ui.hover(closeB)) Theme.CARD_HOVER else Theme.CARD, 12f))
         ui.text("x", closeB.x + 8.5f, closeB.y + 7f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
         hits += closeB to { close() }
 
-        ui.text("1. 复制你的 SBmusic 登录凭证 (Token)", box.x + 20f, box.y + 56f, 11.5f, Theme.TEXT_SECONDARY)
-        ui.text("2. 点击下方按钮一键粘贴并验证登录", box.x + 20f, box.y + 74f, 11.5f, Theme.TEXT_SECONDARY)
-        ui.text("也可以在 Mod Menu 设置页手动输入", box.x + 20f, box.y + 92f, 10.5f, Theme.TEXT_TERTIARY)
+        // 二维码区域
+        val qrSize = 180f
+        val qrBox = LayoutBounds(box.x + (w - qrSize) / 2f, box.y + 52f, qrSize, qrSize)
+        ctx.drawShape(qrBox, ShapeStyle(Color(1f, 1f, 1f, 0.96f), 12f))
+        val tex = sbQrTex
+        if (tex != null) {
+            ctx.drawImage(LayoutBounds(qrBox.x + 8f, qrBox.y + 8f, qrSize - 16f, qrSize - 16f), tex)
+        } else {
+            val loadingText = "二维码加载中..."
+            val lw = ui.width(loadingText, 11.5f, Theme.FONT_MEDIUM)
+            ui.text(loadingText, qrBox.x + (qrSize - lw) / 2f, qrBox.y + qrSize / 2f - 6f, 11.5f, Color(0.2f, 0.25f, 0.35f, 1f))
+        }
 
-        val pasteBtn = LayoutBounds(box.x + 20f, box.y + 122f, w - 40f, 34f)
-        ctx.drawShape(pasteBtn, ShapeStyle(if (ui.hover(pasteBtn)) Color(0.28f, 0.56f, 1f, 0.95f) else Color(0.22f, 0.48f, 0.95f, 0.9f), 10f))
-        val btnLabel = "从剪贴板粘贴 Token 并登录"
-        val tw = ui.width(btnLabel, 12.5f, Theme.FONT_SEMIBOLD)
-        ui.text(btnLabel, pasteBtn.x + (pasteBtn.width - tw) / 2f, pasteBtn.y + 10f, 12.5f, Color(1f, 1f, 1f, 1f), Theme.FONT_SEMIBOLD)
+        val stText = sbStatus.ifBlank { "请用已登录的手机 App 扫一扫" }
+        val stW = ui.width(stText, 11f, Theme.FONT_MEDIUM)
+        ui.text(stText, box.x + (w - stW) / 2f, qrBox.bottom + 12f, 11f, Theme.TEXT_SECONDARY, Theme.FONT_MEDIUM)
+
+        // 刷新二维码按钮
+        val refreshBtn = LayoutBounds(box.x + 20f, box.y + 272f, w - 40f, 30f)
+        ctx.drawShape(refreshBtn, ShapeStyle(if (ui.hover(refreshBtn)) Theme.CARD_HOVER else Theme.CARD, 9f))
+        val rLabel = "刷新二维码"
+        ui.text(rLabel, refreshBtn.x + (refreshBtn.width - ui.width(rLabel, 11.5f, Theme.FONT_MEDIUM)) / 2f, refreshBtn.y + 9f, 11.5f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        hits += refreshBtn to { startSbQrLogin() }
+
+        // 兜底：粘贴 Token 登录按钮
+        val pasteBtn = LayoutBounds(box.x + 20f, box.y + 312f, w - 40f, 32f)
+        ctx.drawShape(pasteBtn, ShapeStyle(if (ui.hover(pasteBtn)) Color(0.28f, 0.56f, 1f, 0.95f) else Color(0.22f, 0.48f, 0.95f, 0.9f), 9f))
+        val btnLabel = "从剪贴板粘贴 Token 登录"
+        val tw = ui.width(btnLabel, 12f, Theme.FONT_SEMIBOLD)
+        ui.text(btnLabel, pasteBtn.x + (pasteBtn.width - tw) / 2f, pasteBtn.y + 10f, 12f, Color(1f, 1f, 1f, 1f), Theme.FONT_SEMIBOLD)
         hits += pasteBtn to {
             val clip = DangoClient.platform.clipboard.trim()
             if (clip.isEmpty()) {
@@ -99,15 +178,19 @@ internal class LoginDialog(private val screen: MusicScreen) {
                 }, "SBmusic-Login").apply { isDaemon = true }.start()
             }
         }
-
-        if (sbStatus.isNotEmpty()) {
-            ui.text(sbStatus, box.x + 20f, box.y + 168f, 11f, Color(0.55f, 0.8f, 1f, 1f), Theme.FONT_MEDIUM)
-        }
     }
 
     /** 新二维码生成后传成贴图（每帧调用，没变化就什么都不做） */
     fun uploadQr() {
-        if (isSbMusic) return
+        if (isSbMusic) {
+            val img = sbQrImg ?: return
+            if (sbQrVersion == sbQrUploaded) return
+            val textures = DangoClient.gfx.textures
+            sbQrTex?.let { textures.delete(it) }
+            sbQrTex = textures.upload("sbmusic_qr", img)
+            sbQrUploaded = sbQrVersion
+            return
+        }
         val img = image ?: return
         val version = if (native) NativeLogin.qrVersion else NeteaseLogin.qrVersion
         if (version == qrUploaded && uploadedProvider == provider) return

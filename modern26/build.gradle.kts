@@ -41,7 +41,7 @@ subprojects {
 
     group = "me.sorihiko.dango"
     version = modVersion
-    extensions.configure<BasePluginExtension> { archivesName.set("DangoMusic") }
+    extensions.configure<BasePluginExtension> { archivesName.set("SBmusic-MC") }
 
     repositories {
         mavenCentral()
