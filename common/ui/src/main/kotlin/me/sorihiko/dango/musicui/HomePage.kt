@@ -414,12 +414,12 @@ internal class HomePage(private val screen: MusicScreen, private val bar: Player
         centered(hello, cx, y, artistSize, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
         y += artistSize * 1.2f + 20f
 
-        // 四张封面：推荐歌单的前四张（没有就用自己的歌单）
+        // 四张封面：优先取聚合歌单与自己的歌单（避免空封面）
         val box = LayoutBounds(cx - coverS / 2f, y, coverS, coverS)
         drawAura(box, false)
         ctx.drawShape(box.expand(-10f, -10f), ShapeStyle(Color.TRANSPARENT, 16f, shadow = ShadowStyle(Color(0f, 0f, 0f, 0.5f), 34f, Vec2(0f, -16f))))
         ctx.drawShape(box, ShapeStyle(Color(1f, 1f, 1f, 0.05f), 20f, 1f, Color(1f, 1f, 1f, 0.10f)))
-        val four = (Library.recommend.orEmpty() + Library.playlists).filter { it.coverUrl.isNotEmpty() }.take(4)
+        val four = (Library.playlists + Library.recommend.orEmpty()).filter { it.coverUrl.isNotEmpty() }.take(4)
         val tile = (coverS - 18f) / 2f
         for (i in 0 until 4) {
             val tb = LayoutBounds(box.x + 6f + (i % 2) * (tile + 6f), box.y + 6f + (i / 2) * (tile + 6f), tile, tile)
@@ -429,8 +429,8 @@ internal class HomePage(private val screen: MusicScreen, private val bar: Player
         }
         y += coverS + 30f
 
-        // 开始听：有"我喜欢的音乐"就直接放它，没有就去推荐页
-        val label = I18n.text(if (liked != null) "Play liked songs" else "Browse recommendations")
+        // 开始听：优先打开/播放聚合歌单（统一收藏夹）
+        val label = if (liked != null) "打开聚合歌单" else "进入歌单"
         val pw = ui.width(label, 15f, Theme.FONT_SEMIBOLD) + 54f + 28f
         val pb = LayoutBounds(cx - pw / 2f, y, pw, 54f)
         val h = hot("idle:start", pb)
@@ -440,13 +440,7 @@ internal class HomePage(private val screen: MusicScreen, private val bar: Player
         ui.icon("▶", disc.x + 21.5f, disc.y + 20f, 15f, Color(0.07f, 0.07f, 0.09f, 1f))
         ui.text(label, disc.right + 12f, pb.y + 27f - 15f * 0.39f - 0.5f, 15f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
         if (pendingPlay != 0L) ui.progressBar(LayoutBounds(pb.x + 24f, pb.bottom + 10f, pb.width - 48f, 3f), null)
-        hit(pb) {
-            if (liked == null) screen.go(Page.RECOMMEND)
-            else {
-                pendingPlay = liked.id
-                Library.loadTracks(liked.id)
-            }
-        }
+        hit(pb) { screen.openLibrary() }
     }
 
     // ---------------------------------------------------------------- 鼠标

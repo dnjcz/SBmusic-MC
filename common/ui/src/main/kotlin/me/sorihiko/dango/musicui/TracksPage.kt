@@ -329,7 +329,7 @@ internal class TracksPage(private val screen: MusicScreen) {
             ui.progressBar(LayoutBounds(barX, barY, 180f, 4f), shownFraction)
         }
 
-        // 播放全部
+        // 播放全部 + 分享按钮
         if (!tracks.isNullOrEmpty() && state.page != Page.QUEUE) {
             val label = I18n.text("Play all")
             val pb = LayoutBounds(x, y + (if (headerH > 100f) 64f else 52f) - 6f, ui.width(label, 12f, Theme.FONT_SEMIBOLD) + 44f, 30f)
@@ -337,6 +337,30 @@ internal class TracksPage(private val screen: MusicScreen) {
             ui.icon("▶", pb.x + 17f, pb.y + 15f, 11f, Theme.TEXT_PRIMARY)
             ui.text(label, pb.x + 30f, pb.y + 9f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
             ui.hits += pb to { MusicPlayer.playQueue(tracks, if (MusicPlayer.shuffle && radio() == null) (tracks.indices).random() else 0, radio()) }
+
+            if (state.page == Page.PLAYLIST && state.opened != null && me.sorihiko.dango.music.SbMusicApi.loggedIn) {
+                val sLabel = "分享"
+                val sw = ui.width(sLabel, 12f, Theme.FONT_SEMIBOLD) + 34f
+                val sb = LayoutBounds(pb.right + 10f, pb.y, sw, 30f)
+                ui.card(sb, if (ui.hover(sb)) Theme.CARD_HOVER else Theme.CARD, 15f)
+                ctx.drawShape(sb, ShapeStyle(Color.TRANSPARENT, 15f, 1f, Color(1f, 1f, 1f, 0.14f)))
+                ui.icon("↗", sb.x + 14f, sb.y + 15f, 11f, Theme.TEXT_PRIMARY)
+                ui.text(sLabel, sb.x + 24f, sb.y + 9f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
+                val plName = state.opened?.name.orEmpty()
+                val snapTracks = tracks.toList()
+                ui.hits += sb to {
+                    Library.showTemporaryStatus("正在生成分享链接...", 2_000L)
+                    Thread {
+                        val url = me.sorihiko.dango.music.SbMusicApi.createSharePlaylist(plName, snapTracks)
+                        if (url != null) {
+                            me.sorihiko.dango.DangoClient.platform.clipboard = url
+                            Library.showTemporaryStatus("已复制歌单分享链接：$url", 4_000L)
+                        } else {
+                            Library.showTemporaryStatus("生成分享链接失败，请重试", 3_000L)
+                        }
+                    }.apply { isDaemon = true }.start()
+                }
+            }
             if (headerH < 100f) headerH = 92f
         }
 

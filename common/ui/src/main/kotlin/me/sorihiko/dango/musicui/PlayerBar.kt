@@ -158,14 +158,17 @@ internal class PlayerBar(private val screen: MusicScreen, private val module: Ne
         val cx = bar.x + bar.width / 2f
         // 左边界：播放模式按钮（中间那组最左边）再留一点空
         val leftLimit = cx - 98f - 16f - 10f
-        // 歌名后面的小按钮：红心、加到歌单的 +；放不下（窗口太窄）就不显示，免得压到播放模式按钮
+        // 歌名后面的小按钮：红心、加到歌单的 +、分享；放不下（窗口太窄）就不显示，免得压到播放模式按钮
         val likeWanted = t != null && !MusicPlayer.external && MusicSources.api(t.source).canLike
         val addWanted = add.available(t)
+        val shareWanted = t != null && !MusicPlayer.external && me.sorihiko.dango.music.SbMusicApi.loggedIn
         val room = leftLimit - infoX - 40f - 12f
         val likeShown = likeWanted && room >= 32f
         val addShown = addWanted && room >= (if (likeShown) 64f else 32f)
+        val usedByLikeAdd = (if (likeShown) 32f else 0f) + (if (addShown) 32f else 0f)
+        val shareShown = shareWanted && room >= usedByLikeAdd + 32f
         if (!addShown) add.open = false
-        val extras = (if (likeShown) 32f else 0f) + (if (addShown) 32f else 0f)
+        val extras = usedByLikeAdd + (if (shareShown) 32f else 0f)
         val infoW = (leftLimit - infoX - extras - (if (extras > 0f) 12f else 8f)).coerceIn(40f, 200f)
         val titleY = bar.y + 14f
         val subY = bar.y + 31f
@@ -213,6 +216,26 @@ internal class PlayerBar(private val screen: MusicScreen, private val module: Ne
         if (t != null && addShown) {
             val ax = infoX + infoW + 8f + (if (likeShown) 32f else 0f)
             add.drawButton(LayoutBounds(ax, cy - 14f, 28f, 28f), t)
+        }
+        // 分享当前歌曲（生成 SBmusic 分享链接并复制到剪贴板）
+        if (t != null && shareShown) {
+            val sx = infoX + infoW + 8f + usedByLikeAdd
+            val sb = LayoutBounds(sx, cy - 14f, 28f, 28f)
+            if (ui.hover(sb)) ui.card(sb, Theme.CARD_HOVER, 14f)
+            ui.icon("↗", sb.x + 14f, sb.y + 14f, 13f, if (ui.hover(sb)) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY)
+            val snapTrack = t
+            ui.hits += sb to {
+                Library.showTemporaryStatus("正在生成分享链接...", 2_000L)
+                Thread {
+                    val url = me.sorihiko.dango.music.SbMusicApi.createShareTrack(snapTrack)
+                    if (url != null) {
+                        me.sorihiko.dango.DangoClient.platform.clipboard = url
+                        Library.showTemporaryStatus("已复制歌曲分享链接：$url", 4_000L)
+                    } else {
+                        Library.showTemporaryStatus("生成分享链接失败，请重试", 3_000L)
+                    }
+                }.apply { isDaemon = true }.start()
+            }
         }
 
         // 中：播放模式 / 上一首 / 播放 / 下一首 / 队列

@@ -35,12 +35,30 @@ object SbMusicSource : MusicSourceApi {
     override fun playlists(): List<NeteasePlaylist> {
         if (!SbMusicApi.loggedIn) return emptyList()
         val defaultCover = SbMusicConfig.absoluteUrl("/icon.jpg")
-        val unifiedTracks = SbMusicApi.fetchAllFavorites()
+        // 并发拉取：统一收藏夹（含各平台独立收藏）、服务器自建歌单、订阅的只读分享歌单
+        val favFuture = java.util.concurrent.CompletableFuture.supplyAsync { SbMusicApi.fetchAllFavorites(forceRefresh = true) }
+        val serverFuture = java.util.concurrent.CompletableFuture.supplyAsync { SbMusicApi.fetchServerPlaylists() }
+        val shareFuture = java.util.concurrent.CompletableFuture.supplyAsync { SbMusicApi.fetchSubscribedShares() }
+
+        val unifiedTracks = try { favFuture.get() } catch (_: Exception) { emptyList() }
+        val serverLists = try { serverFuture.get() } catch (_: Exception) { emptyList() }
+        val shareLists = try { shareFuture.get() } catch (_: Exception) { emptyList() }
+
         val unifiedCover = unifiedTracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty().ifBlank { defaultCover }
-        val base = listOf(
-            NeteasePlaylist(SbMusicApi.UNIFIED_PLAYLIST_ID, "统一收藏夹", unifiedTracks.size, unifiedCover, true),
-        )
-        return base + SbMusicApi.fetchServerPlaylists() + SbMusicApi.fetchSubscribedShares()
+        val out = ArrayList<NeteasePlaylist>()
+        // 1) 聚合歌单（统一收藏夹）始终放最顶上
+        out.add(NeteasePlaylist(SbMusicApi.UNIFIED_PLAYLIST_ID, "统一收藏夹", unifiedTracks.size, unifiedCover, true))
+        // 2) 服务器歌单：若名称含“聚合”，紧贴最顶上
+        val aggServer = serverLists.filter { it.name.contains("聚合") }
+        val otherServer = serverLists.filterNot { it.name.contains("聚合") }
+        out.addAll(aggServer)
+        // 3) 各平台独立收藏（网易云 / 酷狗 / 汽水 / 上传）
+        out.addAll(SbMusicApi.getPlatformPlaylists())
+        // 4) 其余服务器歌单（本站收藏、自建歌单）——避免和聚合重复名称
+        out.addAll(otherServer)
+        // 5) 订阅的只读分享歌单
+        out.addAll(shareLists)
+        return out
     }
 
     override fun recommend(): List<NeteasePlaylist> {

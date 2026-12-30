@@ -45,14 +45,39 @@ object CoverCache {
     /** 每次 upload() 最多上传几张 */
     private const val UPLOADS_PER_CALL = 8
     /**
-     * 下载线程：后加的任务先做（屏幕上正在看的封面优先，滚过去的旧请求排后面）
+     * 下载线程：扩容至 8 线程提升多封面并发加载速度，后加的任务优先
      */
     private val worker = ThreadPoolExecutor(
-        3, 3, 0L, TimeUnit.MILLISECONDS,
+        8, 8, 0L, TimeUnit.MILLISECONDS,
         object : LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable): Boolean = offerFirst(e)
         },
     ) { r -> Thread(r, "Dango-CoverCache").apply { isDaemon = true } }
+
+    /** 轻量本地磁盘缓存目录（避免每次重启游戏重新下载封面） */
+    private val diskDir: java.io.File by lazy {
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "sbmusic-mc-covers")
+        if (!dir.exists()) dir.mkdirs()
+        dir
+    }
+
+    private fun diskFile(url: String): java.io.File {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val hash = md.digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(24)
+        return java.io.File(diskDir, "$hash.img")
+    }
+
+    private fun loadImageBytes(url: String): ByteArray? {
+        val f = diskFile(url)
+        if (f.exists() && f.length() > 64L && System.currentTimeMillis() - f.lastModified() < 7L * 24 * 3600_000L) {
+            try { return f.readBytes() } catch (_: Exception) {}
+        }
+        val bytes = NeteaseApi.request(url, "image/jpeg,image/png,image/*;q=0.8") ?: return null
+        if (bytes.size > 64) {
+            try { f.writeBytes(bytes) } catch (_: Exception) {}
+        }
+        return bytes
+    }
 
     private val requested = ConcurrentHashMap.newKeySet<String>()
     /** 下载失败的时间：过一会儿再重试 */
@@ -150,7 +175,7 @@ object CoverCache {
                 // NetEase's resize parameter is not part of QQ/Kugou image URLs.
                 val imageHost = try { java.net.URI(url).host.orEmpty() } catch (_: Exception) { "" }
                 val full = if ("?" !in url && (imageHost.endsWith(".126.net") || imageHost.endsWith(".163.com"))) "$url?param=200y200" else url
-                val bytes = NeteaseApi.request(full, "image/jpeg,image/png,image/*;q=0.8")
+                val bytes = loadImageBytes(full)
                 if (bytes == null) {
                     why = "download failed"
                 } else {
@@ -245,7 +270,7 @@ object CoverCache {
             var why = ""
             val full = sizedUrl(url, LARGE)
             try {
-                fun fetch(u: String) = NeteaseApi.request(u, "image/jpeg,image/png,image/*;q=0.8")
+                fun fetch(u: String) = loadImageBytes(u)
                 // 改过尺寸的地址取不到（比如 QQ 的个别专辑没有 500 的图）就退回原地址
                 var bytes = fetch(full)
                 var img = bytes?.let { ImageIO.read(ByteArrayInputStream(it)) }

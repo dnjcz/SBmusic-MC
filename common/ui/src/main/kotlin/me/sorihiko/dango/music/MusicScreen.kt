@@ -105,6 +105,10 @@ class MusicScreen(
         if (Library.playlists.isEmpty()) Library.reloadPlaylists()
         else if (Library.stale) Library.softRefresh()
         Library.loadRecommend()
+        // 首次打开无曲目播放时，默认直达「歌单」页的聚合歌单，不再停在每日推荐/空欢迎页
+        if (ScreenState.page == Page.HOME && MusicPlayer.shownTrack == null && ScreenState.opened == null) {
+            openLibrary()
+        }
     }
 
     internal fun close() {
@@ -257,11 +261,13 @@ class MusicScreen(
         Library.loadTracks(p.id, refresh = p.owned && Library.tracks(p.id) != null)
     }
 
-    /** 点"歌单"标签：回到上次在这里看的歌单（没有就第一个；歌单还没读到时先空着，读到了再打开） */
+    /** 点"歌单"标签：默认打开最顶上的聚合歌单（统一收藏夹）；还没读到时先空着，读到了再打开 */
     internal fun openLibrary() {
         if (ScreenState.page == Page.PLAYLIST && ScreenState.libraryMode) return
         val cloud = CloudDrives.id(MusicSources.selected)
-        val last = ScreenState.lastLibrary ?: Library.playlists.firstOrNull { it.id != cloud }
+        val unified = Library.playlists.firstOrNull { it.id == me.sorihiko.dango.music.SbMusicApi.UNIFIED_PLAYLIST_ID }
+            ?: Library.playlists.firstOrNull { it.name.contains("聚合") }
+        val last = ScreenState.lastLibrary ?: unified ?: Library.playlists.firstOrNull { it.id != cloud }
         if (last != null) {
             openPlaylist(last, null, true)
             return

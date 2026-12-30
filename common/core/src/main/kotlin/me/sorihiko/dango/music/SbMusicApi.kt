@@ -18,6 +18,11 @@ import java.util.regex.Pattern
 object SbMusicApi {
     const val UNIFIED_PLAYLIST_ID = -900_001L
     const val LOCAL_FAV_PLAYLIST_ID = -900_002L
+    const val PLATFORM_NETEASE_PLAYLIST_ID = -900_003L
+    const val PLATFORM_KUGOU_PLAYLIST_ID = -900_004L
+    const val PLATFORM_QISHUI_PLAYLIST_ID = -900_005L
+    const val PLATFORM_SPOTIFY_PLAYLIST_ID = -900_006L
+    const val UPLOAD_PLAYLIST_ID = -900_007L
     const val DAILY_SELF_PLAYLIST_ID = -900_010L
     const val DAILY_NETEASE_PLAYLIST_ID = -900_011L
     const val DAILY_KUGOU_PLAYLIST_ID = -900_012L
@@ -35,6 +40,11 @@ object SbMusicApi {
 
     /** 服务器歌单缓存（/api/library 的 playlists） */
     private val serverPlaylistTracks = ConcurrentHashMap<Long, List<NeteaseTrack>>()
+
+    /** 各平台独立收藏缓存（/api/account/favorites/all 的 platforms） */
+    private val platformPlaylistTracks = ConcurrentHashMap<Long, List<NeteaseTrack>>()
+    @Volatile private var unifiedTracksCache: List<NeteaseTrack> = emptyList()
+    @Volatile private var unifiedCacheAt = 0L
 
     /** 缓存每首歌完整的 raw JSON 对象，用于收藏上报（/api/library/favorites/toggle） */
     private val rawTrackCache = ConcurrentHashMap<String, JsonObject>()
@@ -416,13 +426,66 @@ object SbMusicApi {
         return ""
     }
 
-    /** 统一收藏夹 */
-    fun fetchAllFavorites(): List<NeteaseTrack> {
+    /** 统一收藏夹（同时缓存各平台独立收藏，避免重复请求） */
+    fun fetchAllFavorites(forceRefresh: Boolean = false): List<NeteaseTrack> {
         if (!loggedIn) return emptyList()
-        val resp = requestJson("GET", "/api/account/favorites/all", timeoutMs = 20_000) ?: return emptyList()
-        if (resp.get("ok")?.asBoolean != true) return emptyList()
-        val arr = resp.getAsJsonArray("unified") ?: resp.getAsJsonArray("tracks") ?: resp.getAsJsonArray("items") ?: return emptyList()
-        return arr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && unifiedTracksCache.isNotEmpty() && now - unifiedCacheAt < 60_000L) {
+            return unifiedTracksCache
+        }
+        val resp = requestJson("GET", "/api/account/favorites/all", timeoutMs = 20_000) ?: return unifiedTracksCache
+        if (resp.get("ok")?.asBoolean != true) return unifiedTracksCache
+
+        val arr = resp.getAsJsonArray("unified") ?: resp.getAsJsonArray("tracks") ?: resp.getAsJsonArray("items")
+        val unified = arr?.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }.orEmpty()
+        unifiedTracksCache = unified
+        unifiedCacheAt = now
+
+        // 缓存本站收藏与上传
+        resp.getAsJsonArray("local")?.let { la ->
+            val list = la.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+            if (list.isNotEmpty()) serverPlaylistTracks[LOCAL_FAV_PLAYLIST_ID] = list
+        }
+        resp.getAsJsonArray("uploads")?.let { ua ->
+            val list = ua.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+            if (list.isNotEmpty()) platformPlaylistTracks[UPLOAD_PLAYLIST_ID] = list
+        }
+
+        // 缓存各平台独立收藏（网易云 / 酷狗 / 汽水等）
+        resp.getAsJsonObject("platforms")?.let { pf ->
+            val mapping = listOf(
+                "netease" to PLATFORM_NETEASE_PLAYLIST_ID,
+                "kugou" to PLATFORM_KUGOU_PLAYLIST_ID,
+                "qishui" to PLATFORM_QISHUI_PLAYLIST_ID,
+                "spotify" to PLATFORM_SPOTIFY_PLAYLIST_ID,
+            )
+            for ((key, pid) in mapping) {
+                val pArr = pf.getAsJsonArray(key) ?: continue
+                val list = pArr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+                if (list.isNotEmpty()) platformPlaylistTracks[pid] = list
+                else platformPlaylistTracks.remove(pid)
+            }
+        }
+        return unified
+    }
+
+    /** 返回各平台独立收藏歌单（仅返回有曲目的平台） */
+    fun getPlatformPlaylists(): List<NeteasePlaylist> {
+        val defaultCover = SbMusicConfig.absoluteUrl("/icon.jpg")
+        val out = ArrayList<NeteasePlaylist>()
+        val defs = listOf(
+            PLATFORM_NETEASE_PLAYLIST_ID to "网易云收藏",
+            PLATFORM_KUGOU_PLAYLIST_ID to "酷狗收藏",
+            PLATFORM_QISHUI_PLAYLIST_ID to "汽水收藏",
+            UPLOAD_PLAYLIST_ID to "我的上传",
+        )
+        for ((pid, label) in defs) {
+            val list = platformPlaylistTracks[pid].orEmpty()
+            if (list.isEmpty()) continue
+            val cover = list.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty().ifBlank { defaultCover }
+            out.add(NeteasePlaylist(pid, label, list.size, cover, true))
+        }
+        return out
     }
 
     /** 一次性获取可用日推源并缓存首份推荐（避免串行 4 次请求卡死） */
@@ -548,8 +611,18 @@ object SbMusicApi {
     }
 
     fun resolvePlaylistTracks(id: Long): List<NeteaseTrack> = when (id) {
-        UNIFIED_PLAYLIST_ID -> fetchAllFavorites()
+        UNIFIED_PLAYLIST_ID -> fetchAllFavorites(forceRefresh = true)
         LOCAL_FAV_PLAYLIST_ID -> serverPlaylistTracks[LOCAL_FAV_PLAYLIST_ID] ?: fetchAllFavorites()
+        PLATFORM_NETEASE_PLAYLIST_ID,
+        PLATFORM_KUGOU_PLAYLIST_ID,
+        PLATFORM_QISHUI_PLAYLIST_ID,
+        PLATFORM_SPOTIFY_PLAYLIST_ID,
+        UPLOAD_PLAYLIST_ID -> {
+            platformPlaylistTracks[id] ?: run {
+                fetchAllFavorites(forceRefresh = true)
+                platformPlaylistTracks[id].orEmpty()
+            }
+        }
         DAILY_SELF_PLAYLIST_ID -> fetchDaily("self")
         DAILY_NETEASE_PLAYLIST_ID -> fetchDaily("netease")
         DAILY_KUGOU_PLAYLIST_ID -> fetchDaily("kugou")
@@ -559,6 +632,62 @@ object SbMusicApi {
             val code = shareCodeByPlaylistId[id] ?: return emptyList()
             dynamicSharePlaylists[code] ?: fetchShare(code)?.tracks ?: emptyList()
         }
+    }
+
+    /** 创建单曲分享链接（调用后端 POST /api/share） */
+    fun createShareTrack(track: NeteaseTrack): String? {
+        if (!loggedIn) return null
+        val raw = rawTrackCache[track.nativeId] ?: JsonObject().apply {
+            addProperty("id", track.nativeId)
+            addProperty("title", track.name)
+            addProperty("artist", track.artists.joinToString(" / "))
+            addProperty("album", track.albumName)
+            addProperty("duration", track.durationMs / 1000L)
+            addProperty("cover", track.coverUrl)
+            sourceCache[track.nativeId]?.let { add("sources", it) }
+        }
+        val body = JsonObject().apply {
+            addProperty("type", "track")
+            addProperty("title", track.name)
+            addProperty("subtitle", track.artists.joinToString(" / "))
+            add("track", raw)
+        }
+        val resp = requestJson("POST", "/api/share", body, timeoutMs = 10_000) ?: return null
+        if (resp.get("ok")?.asBoolean != true) return null
+        return getString(resp, "url").ifBlank {
+            val id = getString(resp, "id")
+            if (id.isNotBlank()) SbMusicConfig.apiBase() + "/?share=$id" else ""
+        }.ifBlank { null }
+    }
+
+    /** 创建歌单分享链接（调用后端 POST /api/share） */
+    fun createSharePlaylist(playlistName: String, tracks: List<NeteaseTrack>): String? {
+        if (!loggedIn || tracks.isEmpty()) return null
+        val arr = JsonArray()
+        for (t in tracks) {
+            val raw = rawTrackCache[t.nativeId] ?: JsonObject().apply {
+                addProperty("id", t.nativeId)
+                addProperty("title", t.name)
+                addProperty("artist", t.artists.joinToString(" / "))
+                addProperty("album", t.albumName)
+                addProperty("duration", t.durationMs / 1000L)
+                addProperty("cover", t.coverUrl)
+                sourceCache[t.nativeId]?.let { add("sources", it) }
+            }
+            arr.add(raw)
+        }
+        val body = JsonObject().apply {
+            addProperty("type", "playlist")
+            addProperty("title", playlistName.ifBlank { "分享歌单" })
+            addProperty("subtitle", "共 ${tracks.size} 首歌曲")
+            add("tracks", arr)
+        }
+        val resp = requestJson("POST", "/api/share", body, timeoutMs = 15_000) ?: return null
+        if (resp.get("ok")?.asBoolean != true) return null
+        return getString(resp, "url").ifBlank {
+            val id = getString(resp, "id")
+            if (id.isNotBlank()) SbMusicConfig.apiBase() + "/?share=$id" else ""
+        }.ifBlank { null }
     }
 
     /** 上报听歌时长心跳（秒） */
@@ -605,6 +734,9 @@ object SbMusicApi {
         dynamicSharePlaylists.clear()
         shareCodeByPlaylistId.clear()
         serverPlaylistTracks.clear()
+        platformPlaylistTracks.clear()
+        unifiedTracksCache = emptyList()
+        unifiedCacheAt = 0L
         sourceBadgeCache.clear()
         rawTrackCache.clear()
         favoriteIds.clear()

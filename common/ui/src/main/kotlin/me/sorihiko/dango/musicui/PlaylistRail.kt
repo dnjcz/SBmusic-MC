@@ -80,39 +80,15 @@ internal class PlaylistRail(private val screen: MusicScreen) {
         val x = rail.x + 8f
         val iw = rail.width - 16f
 
-        // 创建 / 收藏 / 专辑
-        val tab = s.libraryTab.coerceIn(0, 2)
-        val seg = LayoutBounds(x, rail.y + 8f, iw, 28f)
-        ui.card(seg, Theme.CARD, 10f)
-        val segW = (seg.width - 4f) / 3f
-        if (tabSnap) {
-            tabPill.x = tab.toFloat()
-            tabPill.v = 0f
-            tabSnap = false
-        }
-        val tp = tabPill.tick(tab.toFloat()).coerceIn(-0.06f, 2.06f)
-        Theme.drawSelection(ctx, LayoutBounds(seg.x + 2f + tp * segW, seg.y + 2f, segW, seg.height - 4f), 8f)
-        val labels = listOf(I18n.text("Created"), I18n.text("Subscribed"), I18n.text("Albums"))
-        labels.forEachIndexed { i, label ->
-            val b = LayoutBounds(seg.x + 2f + i * segW, seg.y + 2f, segW, seg.height - 4f)
-            val on = (1f - kotlin.math.abs(tp - i)).coerceIn(0f, 1f)
-            val hov = i != tab && ui.hover(b)
-            val shown = ui.trim(label, b.width - 8f, 11f, Theme.FONT_SEMIBOLD)
-            val lw = ui.width(shown, 11f, Theme.FONT_SEMIBOLD)
-            val c = if (hov) Theme.TEXT_PRIMARY else mixColor(Theme.TEXT_SECONDARY, Theme.TEXT_PRIMARY, on)
-            ui.text(shown, b.x + (b.width - lw) / 2f, b.y + b.height / 2f - 11f * 0.39f - 0.5f, 11f, c, Theme.FONT_SEMIBOLD)
-            ui.hits += b to { selectTab(i) }
-        }
-
-        // 筛选框
-        filterRect = LayoutBounds(x, seg.bottom + 8f, iw, 28f)
+        // 筛选框（已按需求移除顶部“创建 / 收藏 / 专辑”切换控件）
+        filterRect = LayoutBounds(x, rail.y + 8f, iw, 28f)
         ui.card(filterRect, if (filterFocused) Theme.CARD_HOVER else Theme.CARD, 14f)
         if (filterFocused) ctx.drawShape(filterRect, ShapeStyle(Color(0f, 0f, 0f, 0f), 14f, 1f, RED))
         ctx.drawShape(LayoutBounds(filterRect.x + 10f, filterRect.y + 9f, 8f, 8f), ShapeStyle(Color(0f, 0f, 0f, 0f), 4f, 1.3f, Theme.TEXT_SECONDARY))
         ctx.drawShape(LayoutBounds(filterRect.x + 16.5f, filterRect.y + 16f, 4f, 1.5f), ShapeStyle(Theme.TEXT_SECONDARY, 0.75f))
         val caret = if (filterFocused && caretVisible()) "|" else ""
         val placeholder = filterText.isEmpty() && !filterFocused
-        var shownText = if (placeholder) I18n.text(if (tab == 2) "Filter albums..." else "Filter playlists...") else filterText + caret
+        var shownText = if (placeholder) I18n.text("Filter playlists...") else filterText + caret
         val maxW = filterRect.width - 30f - (if (filterText.isNotEmpty()) 18f else 0f)
         while (shownText.length > 1 && ui.width(shownText, 11f) > maxW) shownText = shownText.substring(1)
         ui.text(shownText, filterRect.x + 26f, filterRect.y + 9f, 11f, if (placeholder) Theme.TEXT_TERTIARY else Theme.TEXT_PRIMARY)
@@ -130,34 +106,26 @@ internal class PlaylistRail(private val screen: MusicScreen) {
         val source = MusicSources.selected
         val cloudId = CloudDrives.id(source)
         val all = Library.playlists.filterNot { it.id == cloudId }
-        val liked = all.firstOrNull { it.owned }   // 第一个自己的歌单就是"我喜欢的音乐"
+        val liked = all.firstOrNull { it.id == me.sorihiko.dango.music.SbMusicApi.UNIFIED_PLAYLIST_ID } ?: all.firstOrNull { it.owned }
         val key = norm(filterText)
         fun match(p: NeteasePlaylist) = key.isEmpty() || norm(p.name).contains(key)
-        if (tab == 2) Library.loadAlbums()
-        val list = when (tab) {
-            0 -> all.filter { it.owned && match(it) }
-            1 -> all.filter { !it.owned && !it.album && match(it) }   // 酷狗收藏的专辑也混在歌单列表里
-            else -> Library.albums.orEmpty().filter(::match)
-        }
+        val list = all.filter(::match)
 
         area = LayoutBounds(rail.x + 4f, filterRect.bottom + 8f, rail.width - 8f, rail.bottom - 6f - (filterRect.bottom + 8f))
         val rowH = 34f
-        val cloud = if (tab == 0 && key.isEmpty()) CloudDrives.entry(source) else null
+        val cloud = if (key.isEmpty()) CloudDrives.entry(source) else null
         if (list.isEmpty()) {
             // 提示写在云盘那一行的下面，不和它叠在一起
             val my = area.y + (if (cloud != null) rowH else 0f)
-            val loggedIn = if (source == MusicSource.NETEASE) NeteaseApi.loggedIn else NativeAccounts.get(source) != null
-            val loading = if (tab == 2) Library.albumsLoading else Library.playlistsLoading
+            val loggedIn = if (source == MusicSource.SBMUSIC) me.sorihiko.dango.music.SbMusicApi.loggedIn
+                else if (source == MusicSource.NETEASE) NeteaseApi.loggedIn else NativeAccounts.get(source) != null
+            val loading = Library.playlistsLoading
             val msg = when {
-                tab == 2 && !MusicSources.api(source).hasSavedAlbums -> I18n.text("Saved albums aren't available for this source")
                 loading -> I18n.text("Loading...")
                 !loggedIn -> I18n.text("Log in to see your playlists")
-                tab == 2 && Library.albumsFailed -> I18n.text("Could not read your saved albums. Please retry.")
-                key.isNotEmpty() -> I18n.text(if (tab == 2) "No albums" else "No playlists")
-                tab == 2 -> I18n.text("No saved albums")
+                key.isNotEmpty() -> I18n.text("No playlists")
                 all.isEmpty() -> I18n.text("No playlists")
-                tab == 0 -> I18n.text("No playlists created yet")
-                else -> I18n.text("No subscribed playlists")
+                else -> I18n.text("No playlists")
             }
             ui.text(ui.trim(msg, iw - 8f, 11f), x + 4f, my + 6f, 11f, Theme.TEXT_TERTIARY)
             if (loading) ui.progressBar(LayoutBounds(x + 4f, my + 24f, iw - 8f, 3f), null)
@@ -171,7 +139,7 @@ internal class PlaylistRail(private val screen: MusicScreen) {
                 target = idx * rowH - (area.height - rowH) / 2f
                 pos = target.coerceIn(0f, maxScroll)
             }
-            if (idx >= 0 || !(if (tab == 2) Library.albumsLoading else Library.playlistsLoading)) revealId = null
+            if (idx >= 0 || !Library.playlistsLoading) revealId = null
         }
         target = target.coerceIn(0f, maxScroll)
         pos = ui.approach(pos, target, 70f).coerceIn(0f, maxScroll)
@@ -202,7 +170,7 @@ internal class PlaylistRail(private val screen: MusicScreen) {
         if (cloud != null) row(cloud, false, "☁")
         for (p in list) {
             if (y > area.bottom) break
-            row(p, tab == 0 && p === liked, if (tab == 2) "◎" else "≡")
+            row(p, p === liked, if (p.album) "◎" else "≡")
         }
         ui.endClip()
 
