@@ -366,7 +366,10 @@ object SbMusicApi {
     /** 上报听歌时长心跳（秒），计入 SBmusic 听歌时长榜单 */
     fun sendHeartbeat(seconds: Int = 15) {
         if (!SbMusicConfig.reportListeningStats || !loggedIn) return
-        val body = JsonObject().apply { addProperty("seconds", seconds.coerceIn(1, 60)) }
+        val body = JsonObject().apply {
+            addProperty("seconds", seconds.coerceIn(1, 60))
+            addProperty("client", "mc")
+        }
         requestJson("POST", "/api/stats/heartbeat", body, timeoutMs = 8_000)
     }
 
