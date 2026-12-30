@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "dangomusic",
+  "version": "${version}",
+  "name": "SBmusic-MC (DangoMusic Fork)",
+  "description": "SBmusic integration for Minecraft Java 26.3 Fabric with 3D/2D lyrics, share codes, Listen Together permissions, Mod Menu config UI, and dual-channel auto-updater. Forked from Sorihiko/DangoMusic (GPL-3.0). AI-assisted development.",
+  "authors": ["dnjcz (SBmusic-MC)", "Sorihiko (Original DangoMusic)"],
+  "contact": {
+    "homepage": "https://m.dnjcz.cn",
+    "sources": "https://github.com/Sorihiko/DangoMusic"
+  },
+  "license": "GPL-3.0",
+  "icon": "assets/dangomusic/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["me.sorihiko.dango.fabric.SbMusicCommonEntry"],
+    "client": ["me.sorihiko.dango.fabric.DangoMusicFabric"],
+    "modmenu": ["me.sorihiko.dango.fabric.SbMusicModMenuIntegration"]
+  },
+  "mixins": ["dangomusic.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_range}",
+    "java": ">=${java_version}"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
