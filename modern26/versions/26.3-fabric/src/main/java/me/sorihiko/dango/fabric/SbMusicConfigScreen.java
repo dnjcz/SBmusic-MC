@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
  */
 public class SbMusicConfigScreen extends Screen {
     private static final String[] QUALITIES = {"standard", "320k", "flac"};
+    private static final String[] VOL_LEVELS = {"low", "normal", "high"};
 
     private final Screen parent;
 
@@ -26,6 +27,8 @@ public class SbMusicConfigScreen extends Screen {
     private String updateChannel;
     private boolean autoUpdate;
     private boolean notifyUpdate;
+    private boolean volumeNormalize;
+    private String volumeLevel;
 
     private EditBox tokenBox;
     private EditBox serverUrlBox;
@@ -42,6 +45,8 @@ public class SbMusicConfigScreen extends Screen {
         this.updateChannel = SbMusicConfig.INSTANCE.getUpdateChannel();
         this.autoUpdate = SbMusicConfig.INSTANCE.getAutoUpdate();
         this.notifyUpdate = SbMusicConfig.INSTANCE.getNotifyUpdate();
+        this.volumeNormalize = SbMusicConfig.INSTANCE.getVolumeNormalize();
+        this.volumeLevel = SbMusicConfig.INSTANCE.getVolumeLevel();
     }
 
     @Override
@@ -108,7 +113,23 @@ public class SbMusicConfigScreen extends Screen {
         }).bounds(rightX, y, btnW, 20).build());
         y += rowH;
 
-        // 第 5 行：检查更新 + 下载更新
+        // 第 5 行：音量标准化 + 音量级别
+        addRenderableWidget(Button.builder(toggleLabel("音量标准化", volumeNormalize), b -> {
+            volumeNormalize = !volumeNormalize;
+            b.setMessage(toggleLabel("音量标准化", volumeNormalize));
+        }).bounds(leftX, y, btnW, 20).build());
+
+        addRenderableWidget(Button.builder(volumeLevelLabel(), b -> {
+            int idx = 1;
+            for (int i = 0; i < VOL_LEVELS.length; i++) {
+                if (VOL_LEVELS[i].equalsIgnoreCase(volumeLevel)) { idx = i; break; }
+            }
+            volumeLevel = VOL_LEVELS[(idx + 1) % VOL_LEVELS.length];
+            b.setMessage(volumeLevelLabel());
+        }).bounds(rightX, y, btnW, 20).build());
+        y += rowH;
+
+        // 第 6 行：检查更新 + 下载更新
         addRenderableWidget(Button.builder(Component.literal("立即检查更新"), b -> {
             applyConfig(false);
             SbMusicUpdater.checkAsync(true);
@@ -118,7 +139,7 @@ public class SbMusicConfigScreen extends Screen {
             applyConfig(false);
             SbMusicUpdater.downloadAsync();
         }).bounds(rightX, y, btnW, 20).build());
-        y += rowH + 18;
+        y += rowH + 16;
 
         // Token 输入框
         tokenBox = new EditBox(this.font, leftX, y, 308, 18, Component.literal("SBmusic Token"));
@@ -158,6 +179,11 @@ public class SbMusicConfigScreen extends Screen {
         return Component.literal("渠道：" + ("beta".equals(updateChannel) ? "§e实验版" : "§a稳定版"));
     }
 
+    private Component volumeLevelLabel() {
+        String label = "low".equals(volumeLevel) ? "低音量" : ("high".equals(volumeLevel) ? "高音量" : "标准");
+        return Component.literal("音量级别：" + label);
+    }
+
     private Component toggleLabel(String name, boolean on) {
         return Component.literal(name + "：" + (on ? "§a开" : "§c关"));
     }
@@ -172,6 +198,8 @@ public class SbMusicConfigScreen extends Screen {
         cfg.setUpdateChannel(updateChannel);
         cfg.setAutoUpdate(autoUpdate);
         cfg.setNotifyUpdate(notifyUpdate);
+        cfg.setVolumeNormalize(volumeNormalize);
+        cfg.setVolumeLevel(volumeLevel);
         if (tokenBox != null) cfg.setToken(tokenBox.getValue().trim());
         if (serverUrlBox != null) {
             String url = serverUrlBox.getValue().trim();
@@ -204,11 +232,11 @@ public class SbMusicConfigScreen extends Screen {
 
         String updMsg = SbMusicUpdater.INSTANCE.getMessage();
         if (updMsg != null && !updMsg.isBlank()) {
-            graphics.centeredText(this.font, updMsg, cx, 146, 0xFF58A6FF);
+            graphics.centeredText(this.font, updMsg, cx, 166, 0xFF58A6FF);
         }
 
-        graphics.text(this.font, "SBmusic Bearer Token（登录态凭证）", leftX, 172, 0xFFCCCCCC);
-        graphics.text(this.font, "服务器地址（默认无需修改）", leftX, 206, 0xFF8899AA);
+        graphics.text(this.font, "SBmusic Bearer Token（登录态凭证）", leftX, 192, 0xFFCCCCCC);
+        graphics.text(this.font, "服务器地址（默认无需修改）", leftX, 226, 0xFF8899AA);
     }
 
     @Override

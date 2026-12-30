@@ -1,11 +1,11 @@
-# Changelog · SBmusic-MC
+# 更新日志 · SBmusic-MC
 
-## V0.1.0 (Build 1) - 2026-12-30
-- **首发** 基于 [Sorihiko/DangoMusic](https://github.com/Sorihiko/DangoMusic)（GPL-3.0）二改，适配 **Minecraft Java 26.3 Fabric**
-- **新增** `MusicSource.SBMUSIC` 音源适配器，默认直连 `https://m.dnjcz.cn` API（搜索、智能选源播放、歌词、统一收藏夹、每日推荐、只读分享歌单、15 秒听歌时长心跳上报）
-- **新增** 纯客户端 / 纯服务端 / 双端三兼容（`environment: "*"` + 纯服务端安全入口 `SbMusicCommonEntry`），独立专服与局域网均支持多人听歌房
-- **新增** 聊天分享码拦截，自动附带可点击 **`[SBmusic: 分享 <code>]`** 按钮
-- **新增** 多人听歌房三级成员权限：`全部控制` / `自由点歌（插队下一首）` / `申请点歌（房主右上角弹窗审批）`
-- **新增** 3D 空间歌词 + 可切换 2D 迷你 HUD 歌词条（自适应所有 GUI Scale）
-- **新增** 双渠道免登录自动更新器（`SbMusicUpdater`，自动下载默认关、提示更新默认开）+ `/sbmusic` 客户端命令
-- **新增** 兼容 **Mod Menu** (`modmenu-21.0.3.jar`) + 原生可视化设置界面 (`SbMusicConfigScreen`)
+## V0.1.0
+- 首发适配 Minecraft Java `26.3` Fabric
+- 更新 SBmusic 专属模组图标与中文简介
+- 新增音量控制（音量标准化与低 / 标准 / 高三档级别）
+- 新增 3D 空间歌词与可切换 2D 迷你歌词条
+- 新增多人听歌房权限管理（全部控制 / 自由点歌 / 申请点歌审批）
+- 新增聊天分享链接识别按钮与听歌时长统计
+- 新增 Mod Menu 兼容与可视化设置界面
+- 新增稳定版 / 实验版双渠道更新检测与 `/sbmusic` 客户端命令

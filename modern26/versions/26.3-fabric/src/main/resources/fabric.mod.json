@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "id": "dangomusic",
   "version": "${version}",
-  "name": "SBmusic-MC (DangoMusic Fork)",
-  "description": "SBmusic integration for Minecraft Java 26.3 Fabric with 3D/2D lyrics, share codes, Listen Together permissions, Mod Menu config UI, and dual-channel auto-updater. Forked from Sorihiko/DangoMusic (GPL-3.0). AI-assisted development.",
+  "name": "SBmusic-MC",
+  "description": "在 Minecraft 中畅听 SBmusic 全平台聚合音乐：3D/2D 歌词、分享码互动、多人听歌房、音量标准化与双渠道自动更新。基于 Sorihiko/DangoMusic (GPL-3.0) 二次开发，开发过程有 AI 参与。",
   "authors": ["dnjcz (SBmusic-MC)", "Sorihiko (Original DangoMusic)"],
   "contact": {
     "homepage": "https://m.dnjcz.cn",
-    "sources": "https://github.com/Sorihiko/DangoMusic"
+    "sources": "https://github.com/dnjcz/SBmusic-MC"
   },
   "license": "GPL-3.0",
   "icon": "assets/dangomusic/icon.png",

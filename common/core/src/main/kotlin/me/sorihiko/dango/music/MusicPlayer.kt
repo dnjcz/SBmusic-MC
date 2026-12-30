@@ -465,7 +465,7 @@ object MusicPlayer {
             }
             // Cloud list duration units are not reliable. Use compressed audio timing before enabling seeking.
             val measuredDuration = if (track.cloud) AudioAnalysis.duration(bytes) { gen == generation } else 0L
-            val measuredGain = if (normalize) AudioAnalysis.gain(bytes) { gen == generation } else null
+            val measuredGain = if (normalize || SbMusicConfig.volumeNormalize) AudioAnalysis.gain(bytes) { gen == generation } else null
             if (gen != generation) return
             if (measuredDuration > 0) track.durationMs = measuredDuration
             audio = bytes
@@ -475,7 +475,9 @@ object MusicPlayer {
                 url.replaced -> "The original was unavailable, playing another version"
                 else -> ""
             }
-            trackGain = if (normalize) measuredGain ?: loudnessGain(url) else 1f
+            val baseGain = if (normalize || SbMusicConfig.volumeNormalize) measuredGain ?: loudnessGain(url) else 1f
+            val levelMul = if (SbMusicConfig.volumeNormalize) SbMusicConfig.volumeLevelMultiplier() else 1f
+            trackGain = (baseGain * levelMul).coerceIn(0.25f, 2.0f)
             DangoLogger.info("Audio analysis: source={} cloud={} durationMs={} localGain={} appliedGain={}",
                 track.source.key, track.cloud, measuredDuration, measuredGain != null, trackGain)
             val start = (startAt?.invoke() ?: 0L).coerceIn(0L, max(0L, track.durationMs - 1000))

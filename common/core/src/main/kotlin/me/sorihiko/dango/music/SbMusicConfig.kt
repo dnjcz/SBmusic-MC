@@ -42,6 +42,16 @@ object SbMusicConfig {
     @Volatile var autoUpdate: Boolean = false
     /** 发现新版本时提示（默认开启） */
     @Volatile var notifyUpdate: Boolean = true
+    /** 音量标准化（防止上一首很大声、下一首很小声，默认开启） */
+    @Volatile var volumeNormalize: Boolean = true
+    /** 音量级别：low（低）/ normal（标准）/ high（高） */
+    @Volatile var volumeLevel: String = "normal"
+
+    fun volumeLevelMultiplier(): Float = when (volumeLevel) {
+        "low" -> 0.68f
+        "high" -> 1.32f
+        else -> 1.0f
+    }
 
     private var loaded = false
 
@@ -77,6 +87,10 @@ object SbMusicConfig {
                     }
                     o.get("autoUpdate")?.takeIf { it.isJsonPrimitive }?.asBoolean?.let { autoUpdate = it }
                     o.get("notifyUpdate")?.takeIf { it.isJsonPrimitive }?.asBoolean?.let { notifyUpdate = it }
+                    o.get("volumeNormalize")?.takeIf { it.isJsonPrimitive }?.asBoolean?.let { volumeNormalize = it }
+                    o.get("volumeLevel")?.takeIf { it.isJsonPrimitive }?.asString?.lowercase()?.let {
+                        volumeLevel = when (it) { "low", "high" -> it; else -> "normal" }
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -110,6 +124,8 @@ object SbMusicConfig {
                 addProperty("updateChannel", if (updateChannel == "beta") "beta" else "stable")
                 addProperty("autoUpdate", autoUpdate)
                 addProperty("notifyUpdate", notifyUpdate)
+                addProperty("volumeNormalize", volumeNormalize)
+                addProperty("volumeLevel", when (volumeLevel) { "low", "high" -> volumeLevel; else -> "normal" })
             }
             f.writeText(o.toString(), StandardCharsets.UTF_8)
         } catch (e: Exception) {
