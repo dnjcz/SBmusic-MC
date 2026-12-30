@@ -140,7 +140,6 @@ internal class TopBar(private val screen: MusicScreen) {
         }
         tab("home", I18n.text("Home"), origin == Page.HOME, false) { screen.go(Page.HOME) }
         tab("rec", I18n.text("Recommended"), origin == Page.RECOMMEND, false) { screen.go(Page.RECOMMEND) }
-        tab("charts", I18n.text("Charts"), origin == Page.CHARTS, false) { screen.go(Page.CHARTS) }
         tab("lib", I18n.text("Playlists"), page == Page.PLAYLIST && s.libraryMode, false) { screen.openLibrary() }
         val inRoom = ListenParty.role != ListenParty.Role.NONE
         tab("party", if (inRoom) I18n.text("Listen Together · ") + ListenParty.members.size else I18n.text("Listen Together"),

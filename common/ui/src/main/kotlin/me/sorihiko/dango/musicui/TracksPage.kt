@@ -552,7 +552,26 @@ internal class TracksPage(private val screen: MusicScreen) {
                     ui.text(shown, albumX, row.y + 14f, 12f, if (hov) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY)
                     if (linkable) ui.hits += ab.intersect(clipArea) to { screen.openAlbum(t) }
                 }
-                ui.text(ui.trim(t.name, avail, 13f), tx, row.y + 7f, 13f, if (isCur) RED else Theme.TEXT_PRIMARY)
+                val titleShown = ui.trim(t.name, avail, 13f)
+                ui.text(titleShown, tx, row.y + 7f, 13f, if (isCur) RED else Theme.TEXT_PRIMARY)
+                if (t.source == MusicSource.SBMUSIC) {
+                    val badges = me.sorihiko.dango.music.SbMusicApi.getSourceBadges(t.nativeId)
+                    var bx = tx + ui.width(titleShown, 13f) + 6f
+                    val maxBx = tx + avail - 6f
+                    for (b in badges) {
+                        val bw = ui.width(b.label, 9f, Theme.FONT_MEDIUM) + 8f
+                        if (bx + bw > maxBx) break
+                        val bgColor = if (b.isVip) Color(0.82f, 0.60f, 0.13f, 0.18f)
+                            else if (b.isPlayable) Color(0.25f, 0.72f, 0.31f, 0.18f)
+                            else Color(0.6f, 0.65f, 0.75f, 0.15f)
+                        val fgColor = if (b.isVip) Color(0.95f, 0.78f, 0.36f, 1f)
+                            else if (b.isPlayable) Color(0.35f, 0.85f, 0.45f, 1f)
+                            else Theme.TEXT_SECONDARY
+                        ctx.drawShape(LayoutBounds(bx, row.y + 7f, bw, 13f), ShapeStyle(bgColor, 4f))
+                        ui.text(b.label, bx + 4f, row.y + 9f, 9f, fgColor, Theme.FONT_MEDIUM)
+                        bx += bw + 4f
+                    }
+                }
                 drawArtistLinks(screen, t, tx, row.y + 23f, avail, 11f, Theme.TEXT_SECONDARY, clipArea)
                 val d = fmtTime(t.durationMs)
                 ui.text(d, row.right - 12f - ui.width(d, 11f), row.y + 15f, 11f, Theme.TEXT_TERTIARY)

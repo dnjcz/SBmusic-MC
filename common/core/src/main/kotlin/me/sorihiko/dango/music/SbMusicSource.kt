@@ -13,6 +13,15 @@ object SbMusicSource : MusicSourceApi {
     override val libraryWarning: String
         get() = if (SbMusicApi.loggedIn) "" else "请先扫码或粘贴 Token 登录 SBmusic"
 
+    override val canLike: Boolean
+        get() = SbMusicApi.loggedIn
+
+    override fun likedState(track: NeteaseTrack): Boolean = SbMusicApi.isFavorite(track)
+
+    override fun setLiked(track: NeteaseTrack, like: Boolean) {
+        SbMusicApi.setFavorite(track, like)
+    }
+
     override fun search(query: String): List<NeteaseTrack> = SbMusicApi.search(query)
 
     override fun songUrl(track: NeteaseTrack): NeteaseApi.SongUrl? = SbMusicApi.resolveStream(track)
@@ -26,17 +35,18 @@ object SbMusicSource : MusicSourceApi {
     override fun playlists(): List<NeteasePlaylist> {
         if (!SbMusicApi.loggedIn) return emptyList()
         val defaultCover = SbMusicConfig.absoluteUrl("/icon.jpg")
-        // 标记 owned = true，使首页空闲态能直接显示「播放我喜欢的」
+        val unifiedTracks = SbMusicApi.fetchAllFavorites()
+        val unifiedCover = unifiedTracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty().ifBlank { defaultCover }
         val base = listOf(
-            NeteasePlaylist(SbMusicApi.UNIFIED_PLAYLIST_ID, "统一收藏夹", 0, defaultCover, true),
+            NeteasePlaylist(SbMusicApi.UNIFIED_PLAYLIST_ID, "统一收藏夹", unifiedTracks.size, unifiedCover, true),
         )
-        return base + SbMusicApi.fetchSubscribedShares()
+        return base + SbMusicApi.fetchServerPlaylists() + SbMusicApi.fetchSubscribedShares()
     }
 
     override fun recommend(): List<NeteasePlaylist> {
         if (!SbMusicApi.loggedIn) return emptyList()
         val defaultCover = SbMusicConfig.absoluteUrl("/icon.jpg")
-        // 仅发 1 次请求获取用户实际可用的日推源
+        // 获取用户实际可用的日推源；除 self (SoundBridge) 外，其他日推封面统一取列表第一首歌的封面
         val metas = SbMusicApi.fetchAvailableDailySources()
         return metas.mapNotNull { meta ->
             val pid = when (meta.id) {
@@ -46,7 +56,16 @@ object SbMusicSource : MusicSourceApi {
                 "qishui" -> SbMusicApi.DAILY_QISHUI_PLAYLIST_ID
                 else -> return@mapNotNull null
             }
-            val cover = SbMusicApi.cachedDailyCover(meta.id).ifBlank { defaultCover }
+            val cover = if (meta.id == "self") {
+                defaultCover
+            } else {
+                var c = SbMusicApi.cachedDailyCover(meta.id)
+                if (c.isBlank()) {
+                    val items = SbMusicApi.fetchDaily(meta.id)
+                    c = items.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
+                }
+                c.ifBlank { defaultCover }
+            }
             NeteasePlaylist(pid, meta.label, 30, cover, false)
         }
     }

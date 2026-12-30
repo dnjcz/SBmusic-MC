@@ -33,6 +33,67 @@ object SbMusicApi {
     private val shareCodeByPlaylistId = ConcurrentHashMap<Long, String>()
     private val dynamicSharePlaylists = ConcurrentHashMap<String, List<NeteaseTrack>>()
 
+    /** 服务器歌单缓存（/api/library 的 playlists） */
+    private val serverPlaylistTracks = ConcurrentHashMap<Long, List<NeteaseTrack>>()
+
+    /** 缓存每首歌完整的 raw JSON 对象，用于收藏上报（/api/library/favorites/toggle） */
+    private val rawTrackCache = ConcurrentHashMap<String, JsonObject>()
+    private val favoriteIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var favSyncedAt = 0L
+
+    fun isFavorite(track: NeteaseTrack): Boolean {
+        if (!loggedIn) return false
+        val now = System.currentTimeMillis()
+        if (now - favSyncedAt > 60_000L) {
+            refreshFavoriteIds()
+        }
+        val key = "${track.name.trim().lowercase()}|${track.artists.joinToString(" / ").trim().lowercase()}"
+        return favoriteIds.contains(track.nativeId) || favoriteIds.contains(key)
+    }
+
+    private fun refreshFavoriteIds() {
+        favSyncedAt = System.currentTimeMillis()
+        val list = fetchAllFavorites()
+        favoriteIds.clear()
+        for (t in list) {
+            favoriteIds.add(t.nativeId)
+            val key = "${t.name.trim().lowercase()}|${t.artists.joinToString(" / ").trim().lowercase()}"
+            favoriteIds.add(key)
+        }
+    }
+
+    fun setFavorite(track: NeteaseTrack, like: Boolean): Boolean {
+        if (!loggedIn) return false
+        val raw = rawTrackCache[track.nativeId] ?: JsonObject().apply {
+            addProperty("id", track.nativeId)
+            addProperty("title", track.name)
+            addProperty("artist", track.artists.joinToString(" / "))
+            addProperty("album", track.albumName)
+            addProperty("duration", track.durationMs / 1000L)
+            addProperty("cover", track.coverUrl)
+            sourceCache[track.nativeId]?.let { add("sources", it) }
+        }
+        val body = JsonObject().apply { add("track", raw) }
+        val resp = requestJson("POST", "/api/library/favorites/toggle", body, timeoutMs = 10_000) ?: return false
+        if (resp.get("ok")?.asBoolean != true) return false
+        val key = "${track.name.trim().lowercase()}|${track.artists.joinToString(" / ").trim().lowercase()}"
+        val isNowFav = resp.get("favorited")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: like
+        if (isNowFav) {
+            favoriteIds.add(track.nativeId)
+            favoriteIds.add(key)
+        } else {
+            favoriteIds.remove(track.nativeId)
+            favoriteIds.remove(key)
+        }
+        return isNowFav
+    }
+
+    /** 音源状态徽章缓存（nativeId -> 精简音源状态列表） */
+    data class SourceBadge(val label: String, val isVip: Boolean, val isPlayable: Boolean)
+    private val sourceBadgeCache = ConcurrentHashMap<String, List<SourceBadge>>()
+
+    fun getSourceBadges(nativeId: String): List<SourceBadge> = sourceBadgeCache[nativeId].orEmpty()
+
     /** 每日推荐内存缓存（5 分钟） */
     private val dailyCache = ConcurrentHashMap<String, Pair<Long, List<NeteaseTrack>>>()
     @Volatile private var cachedDailySources: Pair<Long, List<DailySourceMeta>>? = null
@@ -153,9 +214,24 @@ object SbMusicApi {
         }
         val mediaId = if (provider.isNotEmpty() && songId.isNotEmpty()) "$provider:$songId" else nativeId
         val albumId = getString(firstSource, "albumId")
+        rawTrackCache[nativeId] = raw
 
         if (sources.size() > 0) {
             sourceCache[nativeId] = sources
+            val badges = ArrayList<SourceBadge>()
+            for (el in sources) {
+                val so = el as? JsonObject ?: continue
+                val pName = getString(so, "providerName").ifBlank { getString(so, "provider") }
+                    .replace("音乐", "")
+                    .ifBlank { "音源" }
+                val isVip = so.get("vipRequired")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+                val playable = so.get("playable")?.takeIf { it.isJsonPrimitive }?.asBoolean != false
+                val tag = if (isVip) "$pName·VIP" else if (playable) "$pName·免费" else pName
+                if (badges.none { it.label == tag }) {
+                    badges.add(SourceBadge(tag, isVip, playable && !isVip))
+                }
+            }
+            if (badges.isNotEmpty()) sourceBadgeCache[nativeId] = badges.take(3)
         } else if (provider.isNotEmpty() && songId.isNotEmpty()) {
             sourceCache[nativeId] = JsonArray().apply {
                 add(JsonObject().apply {
@@ -439,13 +515,47 @@ object SbMusicApi {
         return out
     }
 
+    /** 同步服务器自建/聚合歌单列表（/api/library） */
+    fun fetchServerPlaylists(): List<NeteasePlaylist> {
+        if (!loggedIn) return emptyList()
+        val resp = requestJson("GET", "/api/library", timeoutMs = 15_000) ?: return emptyList()
+        if (resp.get("ok")?.asBoolean != true) return emptyList()
+        val out = ArrayList<NeteasePlaylist>()
+        val favArr = resp.getAsJsonArray("favorites")
+        if (favArr != null && favArr.size() > 0) {
+            val favTracks = favArr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+            serverPlaylistTracks[LOCAL_FAV_PLAYLIST_ID] = favTracks
+            val cover = favTracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
+                .ifBlank { SbMusicConfig.absoluteUrl("/icon.jpg") }
+            out.add(NeteasePlaylist(LOCAL_FAV_PLAYLIST_ID, "本站收藏", favTracks.size, cover, true))
+        }
+        val plArr = resp.getAsJsonArray("playlists") ?: return out
+        for (el in plArr) {
+            val p = el as? JsonObject ?: continue
+            val rawId = getString(p, "id")
+            if (rawId.isBlank()) continue
+            val name = getString(p, "name").ifBlank { "未命名歌单" }
+            val tracksArr = p.getAsJsonArray("tracks") ?: JsonArray()
+            val tracks = tracksArr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+            val pid = MusicSources.stableId(MusicSource.SBMUSIC, "pl:$rawId")
+            serverPlaylistTracks[pid] = tracks
+            val cover = normalizeCoverUrl(getString(p, "cover"))
+                .ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
+                .ifBlank { SbMusicConfig.absoluteUrl("/icon.jpg") }
+            out.add(NeteasePlaylist(pid, name, tracks.size, cover, true))
+        }
+        return out
+    }
+
     fun resolvePlaylistTracks(id: Long): List<NeteaseTrack> = when (id) {
-        UNIFIED_PLAYLIST_ID, LOCAL_FAV_PLAYLIST_ID -> fetchAllFavorites()
+        UNIFIED_PLAYLIST_ID -> fetchAllFavorites()
+        LOCAL_FAV_PLAYLIST_ID -> serverPlaylistTracks[LOCAL_FAV_PLAYLIST_ID] ?: fetchAllFavorites()
         DAILY_SELF_PLAYLIST_ID -> fetchDaily("self")
         DAILY_NETEASE_PLAYLIST_ID -> fetchDaily("netease")
         DAILY_KUGOU_PLAYLIST_ID -> fetchDaily("kugou")
         DAILY_QISHUI_PLAYLIST_ID -> fetchDaily("qishui")
         else -> {
+            serverPlaylistTracks[id]?.let { return it }
             val code = shareCodeByPlaylistId[id] ?: return emptyList()
             dynamicSharePlaylists[code] ?: fetchShare(code)?.tracks ?: emptyList()
         }
@@ -494,5 +604,10 @@ object SbMusicApi {
         cachedDailySources = null
         dynamicSharePlaylists.clear()
         shareCodeByPlaylistId.clear()
+        serverPlaylistTracks.clear()
+        sourceBadgeCache.clear()
+        rawTrackCache.clear()
+        favoriteIds.clear()
+        favSyncedAt = 0L
     }
 }

@@ -30,7 +30,7 @@ object UpdateChecker {
     /** 有更新时给界面用：新版本号、适合当前游戏版本的 jar 的下载地址（找不到就是发布页） */
     class Info(val version: String, val download: String)
 
-    const val GITHUB_LATEST = "https://api.github.com/repos/Sorihiko/DangoMusic/releases/latest"
+    const val GITHUB_LATEST = "https://github.com/dnjcz/SBmusic-MC/releases/latest"
     private const val CACHE_MS = 12 * 60 * 60_000L
     /** 进游戏后等多久再查（客户端 tick，20 个一秒），别和启动时的加载抢网络 */
     private const val START_DELAY_TICKS = 200
@@ -42,22 +42,9 @@ object UpdateChecker {
     private val started = AtomicBoolean(false)
     private var ticks = 0
 
-    /** 这个 jar 的版本号和游戏版本（构建时写进 dangomusic-build.properties），读不到时为空 */
-    val currentVersion: String get() = build.first
-    val target: String get() = build.second
-
-    private val build: Pair<String, String> by lazy {
-        try {
-            val p = Properties()
-            UpdateChecker::class.java.getResourceAsStream("/dangomusic-build.properties")?.use { p.load(it) }
-            val v = p.getProperty("version", "").trim()
-            val t = p.getProperty("target", "").trim()
-            // 没经过构建替换的占位符也当作读不到
-            (if (v.startsWith("$")) "" else v) to (if (t.startsWith("$")) "" else t)
-        } catch (_: Exception) {
-            "" to ""
-        }
-    }
+    /** 这个 jar 的版本号和游戏版本（优先使用 SBmusic-MC 版本） */
+    val currentVersion: String get() = me.sorihiko.dango.music.SbMusicUpdater.CURRENT_VERSION
+    val target: String get() = "26.3-fabric"
 
     private val cacheFile: File? get() = try {
         DangoMusic.instance.clientDir.resolve("update_check.json").toFile()
@@ -65,39 +52,30 @@ object UpdateChecker {
         null
     }
 
-    /** 每个客户端 tick 调一次；设置开着时，启动约 10 秒后在后台查一次 */
+    /** 每个客户端 tick 调一次；设置开着时，启动约 10 秒后通过 SBmusic API 查一次 */
     fun tick(enabled: Boolean) {
-        if (!enabled || started.get()) return
+        if (!enabled) return
+        val latest = me.sorihiko.dango.music.SbMusicUpdater.latest
+        if (latest != null && latest.available && latest.build > me.sorihiko.dango.music.SbMusicUpdater.CURRENT_BUILD && latest.downloadUrl.isNotBlank()) {
+            available = Info(latest.version, latest.downloadUrl)
+        } else if (latest != null && latest.build <= me.sorihiko.dango.music.SbMusicUpdater.CURRENT_BUILD) {
+            available = null
+        }
+        if (started.get()) return
         if (++ticks < START_DELAY_TICKS) return
         if (!started.compareAndSet(false, true)) return
-        Thread({
-            try {
-                check()
-            } catch (e: Exception) {
-                DangoLogger.warn("Update check failed: {}", e.toString())
-            }
-        }, "Dango-UpdateCheck").apply { isDaemon = true }.start()
+        me.sorihiko.dango.music.SbMusicUpdater.checkAsync(false)
     }
 
     private fun check() {
-        val current = currentVersion
-        if (current.isEmpty()) return
-        val cache = readCache()
-        val now = System.currentTimeMillis()
-        val release = if (cache != null && now - cache.first < CACHE_MS) {
-            cache.second
-        } else {
-            fetchLatest(FirebaseConfig.RELAY_URL, GITHUB_LATEST)?.also { writeCache(now, it) } ?: cache?.second
-        } ?: return
-        available = infoFor(release, current, target)
-        available?.let { DangoLogger.info("Dango Music {} is available (this is {})", it.version, current) }
+        me.sorihiko.dango.music.SbMusicUpdater.checkAsync(false)
     }
 
     /** 有比 [current] 新的正式版就返回提醒信息 */
     @JvmStatic
     fun infoFor(release: Release, current: String, target: String): Info? {
         if (release.version.isEmpty() || compareVersions(release.version, current) <= 0) return null
-        val jar = "DangoMusic-" + release.version + "+" + target + ".jar"
+        val jar = "SBmusic-MC-" + release.version + "+" + target + ".jar"
         val download = release.assets.firstOrNull { it.first == jar }?.second ?: release.page
         return Info(release.version, download)
     }
@@ -227,7 +205,7 @@ object UpdateChecker {
     private fun text(o: JsonObject, key: String): String =
         o.get(key)?.takeIf { it.isJsonPrimitive }?.asString ?: ""
 
-    private fun safe(url: String) = url.startsWith("https://github.com/") && url.none { it.isWhitespace() }
+    private fun safe(url: String) = (url.startsWith("https://m.dnjcz.cn/") || url.startsWith("https://github.com/dnjcz/SBmusic-MC/")) && url.none { it.isWhitespace() }
 
     /**
      * 比较版本号：1.6.0 > 1.6.0-beta.21 > 1.6.0-beta.3 > 1.5.0。
