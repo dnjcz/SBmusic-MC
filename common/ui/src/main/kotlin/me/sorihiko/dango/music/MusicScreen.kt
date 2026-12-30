@@ -96,14 +96,18 @@ class MusicScreen(
         openKeyHeld = platform.isKeyDown(module.openKey.value)
         if (ScreenState.context == null) ScreenState.context = DangoClient.gfx.newCanvas()
         openedAt = System.currentTimeMillis()
+        MusicSources.selected = me.sorihiko.dango.music.MusicSource.SBMUSIC
+        if (!me.sorihiko.dango.music.SbMusicApi.loggedIn) {
+            login.open()
+            return
+        }
         Library.ensureSource()
-        NativeAccounts.refreshProfile(MusicSources.selected)
         if (Library.playlists.isEmpty()) Library.reloadPlaylists()
         else if (Library.stale) Library.softRefresh()
         Library.loadRecommend()
     }
 
-    private fun close() {
+    internal fun close() {
         if (closingAt != 0L || closed) return
         val now = System.currentTimeMillis()
         closingAlpha = opacity(now)

@@ -64,6 +64,9 @@ internal class LoginDialog(private val screen: MusicScreen) {
             sbQrId = ""
             sbQrThread?.interrupt()
             sbQrThread = null
+            if (!me.sorihiko.dango.music.SbMusicApi.loggedIn) {
+                screen.close()
+            }
             return
         }
         if (native) NativeLogin.cancel() else NeteaseLogin.cancel()

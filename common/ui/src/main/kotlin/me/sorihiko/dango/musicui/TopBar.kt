@@ -355,9 +355,9 @@ internal class TopBar(private val screen: MusicScreen) {
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
-    /** 完全展开时的菜单：在账号栏下面，右边对齐（三个音源 + 已登录时的分隔线和"退出登录"） */
+    /** 完全展开时的菜单：仅保留 SBmusic 账户（已移除网易云/QQ/酷狗登录） */
     private fun menuFull(): LayoutBounds {
-        val h = 8f + MusicSource.values().size * MENU_ITEM_H + (if (loggedIn(MusicSources.selected)) 9f + MENU_ITEM_H else 0f) + 8f
+        val h = 8f + MENU_ITEM_H + (if (loggedIn(MusicSources.selected)) 9f + MENU_ITEM_H else 0f) + 8f
         return LayoutBounds(accountRect.right - 200f, accountRect.bottom + 8f, 200f, h)
     }
 
@@ -387,7 +387,7 @@ internal class TopBar(private val screen: MusicScreen) {
             index++
             return LayoutBounds(full.x + 6f, rowY - (1f - a) * 8f, full.width - 12f, MENU_ITEM_H - 2f) to a
         }
-        for (s in MusicSource.values()) {
+        for (s in listOf(MusicSource.SBMUSIC)) {
             val (row, a) = rowAt(y)
             val on = s == current
             ctx.pushOpacity(a)

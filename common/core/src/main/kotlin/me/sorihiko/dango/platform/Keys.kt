@@ -8,6 +8,7 @@ object Keys {
     const val NONE = 0
     const val ESCAPE = 1
     const val BACK = 14
+    const val I = 23
     const val RETURN = 28
     const val A = 30
     const val F = 33

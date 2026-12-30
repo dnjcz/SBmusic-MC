@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 enum class PlayerAction(val id: String, val defaultKey: Int = Keys.NONE) {
-    OPEN("open_player", Keys.M), PAUSE("play_pause"), PREVIOUS("previous"), NEXT("next"),
+    OPEN("open_player", Keys.I), PAUSE("play_pause"), PREVIOUS("previous"), NEXT("next"),
     VOLUME_UP("volume_up"), VOLUME_DOWN("volume_down"), LYRICS("toggle_lyrics");
 
     val translationKey: String get() = "key.dangomusic.$id"
