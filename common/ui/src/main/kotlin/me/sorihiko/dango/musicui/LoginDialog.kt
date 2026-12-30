@@ -33,25 +33,81 @@ internal class LoginDialog(private val screen: MusicScreen) {
     }
 
     val visible: Boolean get() = showing
-    private val native: Boolean get() = provider != MusicSource.NETEASE
+    private val isSbMusic: Boolean get() = provider == MusicSource.SBMUSIC
+    private val native: Boolean get() = !isSbMusic && provider != MusicSource.NETEASE
     private val state get() = if (native) NativeLogin.state else NeteaseLogin.state
     private val image get() = if (native) NativeLogin.qrImage else NeteaseLogin.qrImage
     /** 酷狗：普通版和概念版两个码并排 */
     private val dual: Boolean get() = provider == MusicSource.KUGOU
 
+    private var sbStatus = ""
+
     fun open() {
         showing = true
         provider = MusicSources.selected
+        sbStatus = ""
+        if (isSbMusic) return
         if (native) NativeLogin.start(provider) else NeteaseLogin.start()
     }
 
     fun close() {
         showing = false
+        if (isSbMusic) return
         if (native) NativeLogin.cancel() else NeteaseLogin.cancel()
+    }
+
+    private fun drawSbMusicLogin() {
+        val ctx = ui.ctx
+        ctx.drawShape(LayoutBounds(0f, 0f, ui.lw, ui.lh), ShapeStyle(Color(0f, 0f, 0f, 0.48f)))
+        val w = 340f
+        val h = 210f
+        val box = LayoutBounds((ui.lw - w) / 2f, (ui.lh - h) / 2f, w, h)
+        Theme.drawPanel(ctx, box, Theme.WINDOW_RADIUS, shadow = Theme.DIALOG_SHADOW)
+
+        ui.text("登录 SBmusic", box.x + 20f, box.y + 20f, 18f, Theme.TEXT_PRIMARY, Theme.FONT_SEMIBOLD)
+        val closeB = LayoutBounds(box.right - 38f, box.y + 14f, 24f, 24f)
+        ctx.drawShape(closeB, ShapeStyle(if (ui.hover(closeB)) Theme.CARD_HOVER else Theme.CARD, 12f))
+        ui.text("x", closeB.x + 8.5f, closeB.y + 7f, 12f, Theme.TEXT_PRIMARY, Theme.FONT_MEDIUM)
+        hits += closeB to { close() }
+
+        ui.text("1. 复制你的 SBmusic 登录凭证 (Token)", box.x + 20f, box.y + 56f, 11.5f, Theme.TEXT_SECONDARY)
+        ui.text("2. 点击下方按钮一键粘贴并验证登录", box.x + 20f, box.y + 74f, 11.5f, Theme.TEXT_SECONDARY)
+        ui.text("也可以在 Mod Menu 设置页手动输入", box.x + 20f, box.y + 92f, 10.5f, Theme.TEXT_TERTIARY)
+
+        val pasteBtn = LayoutBounds(box.x + 20f, box.y + 122f, w - 40f, 34f)
+        ctx.drawShape(pasteBtn, ShapeStyle(if (ui.hover(pasteBtn)) Color(0.28f, 0.56f, 1f, 0.95f) else Color(0.22f, 0.48f, 0.95f, 0.9f), 10f))
+        val btnLabel = "从剪贴板粘贴 Token 并登录"
+        val tw = ui.width(btnLabel, 12.5f, Theme.FONT_SEMIBOLD)
+        ui.text(btnLabel, pasteBtn.x + (pasteBtn.width - tw) / 2f, pasteBtn.y + 10f, 12.5f, Color(1f, 1f, 1f, 1f), Theme.FONT_SEMIBOLD)
+        hits += pasteBtn to {
+            val clip = DangoClient.platform.clipboard.trim()
+            if (clip.isEmpty()) {
+                sbStatus = "剪贴板为空，请先复制 Token"
+            } else {
+                sbStatus = "正在验证登录..."
+                Thread({
+                    me.sorihiko.dango.music.SbMusicConfig.token = clip
+                    me.sorihiko.dango.music.SbMusicConfig.save()
+                    val ok = me.sorihiko.dango.music.SbMusicApi.refreshUser()
+                    if (ok) {
+                        sbStatus = "登录成功！"
+                        showing = false
+                        Library.refreshAll()
+                    } else {
+                        sbStatus = "验证失败，请确认 Token 是否正确"
+                    }
+                }, "SBmusic-Login").apply { isDaemon = true }.start()
+            }
+        }
+
+        if (sbStatus.isNotEmpty()) {
+            ui.text(sbStatus, box.x + 20f, box.y + 168f, 11f, Color(0.55f, 0.8f, 1f, 1f), Theme.FONT_MEDIUM)
+        }
     }
 
     /** 新二维码生成后传成贴图（每帧调用，没变化就什么都不做） */
     fun uploadQr() {
+        if (isSbMusic) return
         val img = image ?: return
         val version = if (native) NativeLogin.qrVersion else NeteaseLogin.qrVersion
         if (version == qrUploaded && uploadedProvider == provider) return
@@ -74,6 +130,10 @@ internal class LoginDialog(private val screen: MusicScreen) {
     fun draw() {
         val ctx = ui.ctx
         hits.clear()
+        if (isSbMusic) {
+            drawSbMusicLogin()
+            return
+        }
         val state = this.state
         if (state == NeteaseLogin.State.SUCCESS) {
             showing = false

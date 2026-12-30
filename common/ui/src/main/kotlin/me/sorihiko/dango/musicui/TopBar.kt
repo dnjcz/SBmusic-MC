@@ -263,8 +263,8 @@ internal class TopBar(private val screen: MusicScreen) {
         val who = LayoutBounds(ub.x, y, chip.x - 4f - ub.x, h)
         val ty = y + h / 2f - 12f * 0.39f - 0.5f
         if (logged) {
-            val aurl = if (native) account!!.avatarUrl else NeteaseApi.avatarUrl
-            val avatarKey = if (native) "u:${source.key}:${account!!.userId}:$aurl" else "u:${NeteaseApi.userId}"
+            val aurl = if (isSb) "" else if (native) account!!.avatarUrl else NeteaseApi.avatarUrl
+            val avatarKey = if (isSb) "u:sbmusic:${me.sorihiko.dango.music.SbMusicConfig.userName}" else if (native) "u:${source.key}:${account!!.userId}:$aurl" else "u:${NeteaseApi.userId}"
             ui.drawCover(av, if (aurl.isNotEmpty()) CoverCache.rounded(avatarKey, aurl, 0.5f) else null, 12f)
             ui.text(name, av.right + 8f, ty, 12f, Theme.TEXT_PRIMARY)
             if (badge.isNotEmpty()) ui.text(badge, av.right + 8f + ui.width(name, 12f), ty, 12f, Theme.TEXT_SECONDARY)

@@ -34,6 +34,18 @@ public class DangoMusicFabric implements ClientModInitializer {
                     mc.execute(() -> mc.gui.setScreen(new SbMusicConfigScreen(mc.gui.screen())));
                     return 1;
                 }))
+                .then(ClientCommands.literal("share")
+                    .then(ClientCommands.argument("code", StringArgumentType.greedyString()).executes(ctx -> {
+                        String code = StringArgumentType.getString(ctx, "code");
+                        ctx.getSource().sendFeedback(Component.literal("§b[SBmusic-MC] §f正在加载分享内容：" + code));
+                        new Thread(() -> {
+                            var res = me.sorihiko.dango.music.SbMusicApi.INSTANCE.fetchShare(code);
+                            if (res != null && !res.getTracks().isEmpty()) {
+                                me.sorihiko.dango.music.MusicPlayer.INSTANCE.playQueue(res.getTracks(), 0, null);
+                            }
+                        }, "SBmusic-SharePlay").start();
+                        return 1;
+                    })))
                 .then(ClientCommands.literal("check").executes(ctx -> {
                     SbMusicUpdater.checkAsync(true);
                     ctx.getSource().sendFeedback(Component.literal("§b[SBmusic-MC] §f正在检查更新..."));

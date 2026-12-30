@@ -22,7 +22,6 @@ public class SbMusicConfigScreen extends Screen {
     private SbMusicConfig.Mode mode;
     private String preferredQuality;
     private boolean miniHudLyrics;
-    private boolean reportStats;
     private boolean shareCodeAuto;
     private String updateChannel;
     private boolean autoUpdate;
@@ -48,7 +47,6 @@ public class SbMusicConfigScreen extends Screen {
         this.mode = SbMusicConfig.INSTANCE.getMode();
         this.preferredQuality = SbMusicConfig.INSTANCE.getPreferredQuality();
         this.miniHudLyrics = SbMusicConfig.INSTANCE.getMiniHudLyrics();
-        this.reportStats = SbMusicConfig.INSTANCE.getReportListeningStats();
         this.shareCodeAuto = SbMusicConfig.INSTANCE.getShareCodeAutoButton();
         this.updateChannel = SbMusicConfig.INSTANCE.getUpdateChannel();
         this.autoUpdate = SbMusicConfig.INSTANCE.getAutoUpdate();
@@ -93,28 +91,23 @@ public class SbMusicConfigScreen extends Screen {
         }).bounds(rightX, y, btnW, btnH).build());
         y += rowGap;
 
-        // 第 2 行：2D 迷你歌词 + 听歌时长上报
+        // 第 2 行：2D 迷你歌词 + 聊天分享按钮
         addRenderableWidget(Button.builder(toggleLabel("2D歌词", miniHudLyrics), b -> {
             miniHudLyrics = !miniHudLyrics;
             b.setMessage(toggleLabel("2D歌词", miniHudLyrics));
         }).bounds(leftX, y, btnW, btnH).build());
 
-        addRenderableWidget(Button.builder(toggleLabel("时长上报", reportStats), b -> {
-            reportStats = !reportStats;
-            b.setMessage(toggleLabel("时长上报", reportStats));
-        }).bounds(rightX, y, btnW, btnH).build());
-        y += rowGap;
-
-        // 第 3 行：聊天分享码按钮 + 更新渠道
         addRenderableWidget(Button.builder(toggleLabel("分享按钮", shareCodeAuto), b -> {
             shareCodeAuto = !shareCodeAuto;
             b.setMessage(toggleLabel("分享按钮", shareCodeAuto));
-        }).bounds(leftX, y, btnW, btnH).build());
+        }).bounds(rightX, y, btnW, btnH).build());
+        y += rowGap;
 
+        // 第 3 行：更新渠道（占整行，显示更清楚）
         addRenderableWidget(Button.builder(channelLabel(), b -> {
             updateChannel = "beta".equals(updateChannel) ? "stable" : "beta";
             b.setMessage(channelLabel());
-        }).bounds(rightX, y, btnW, btnH).build());
+        }).bounds(leftX, y, availW, btnH).build());
         y += rowGap;
 
         // 第 4 行：自动下载更新 + 发现新版本提示
@@ -225,7 +218,7 @@ public class SbMusicConfigScreen extends Screen {
     }
 
     private Component channelLabel() {
-        return Component.literal("渠道：" + ("beta".equals(updateChannel) ? "§e实验" : "§a稳定"));
+        return Component.literal("更新渠道：" + ("beta".equals(updateChannel) ? "§e实验版" : "§a稳定版"));
     }
 
     private Component volumeLevelLabel() {
@@ -242,7 +235,6 @@ public class SbMusicConfigScreen extends Screen {
         cfg.setMode(mode);
         cfg.setPreferredQuality(preferredQuality);
         cfg.setMiniHudLyrics(miniHudLyrics);
-        cfg.setReportListeningStats(reportStats);
         cfg.setShareCodeAutoButton(shareCodeAuto);
         cfg.setUpdateChannel(updateChannel);
         cfg.setAutoUpdate(autoUpdate);
