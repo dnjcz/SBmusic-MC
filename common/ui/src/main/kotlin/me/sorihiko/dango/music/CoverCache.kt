@@ -148,7 +148,7 @@ object CoverCache {
             var why = ""
             try {
                 // NetEase's resize parameter is not part of QQ/Kugou image URLs.
-                val imageHost = java.net.URI(url).host.orEmpty()
+                val imageHost = try { java.net.URI(url).host.orEmpty() } catch (_: Exception) { "" }
                 val full = if ("?" !in url && (imageHost.endsWith(".126.net") || imageHost.endsWith(".163.com"))) "$url?param=200y200" else url
                 val bytes = NeteaseApi.request(full, "image/jpeg,image/png,image/*;q=0.8")
                 if (bytes == null) {

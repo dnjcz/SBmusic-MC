@@ -1,7 +1,6 @@
 package me.sorihiko.dango.music
 
 import com.google.gson.JsonArray
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import me.sorihiko.dango.DangoLogger
@@ -15,7 +14,6 @@ import java.util.regex.Pattern
 
 /**
  * SBmusic 服务端 REST API 客户端。
- * 仅使用 HTTP API 与 SBmusic 服务端通信，不包含任何敏感密钥。
  */
 object SbMusicApi {
     const val UNIFIED_PLAYLIST_ID = -900_001L
@@ -35,9 +33,15 @@ object SbMusicApi {
     private val shareCodeByPlaylistId = ConcurrentHashMap<Long, String>()
     private val dynamicSharePlaylists = ConcurrentHashMap<String, List<NeteaseTrack>>()
 
+    /** 每日推荐内存缓存（5 分钟） */
+    private val dailyCache = ConcurrentHashMap<String, Pair<Long, List<NeteaseTrack>>>()
+    @Volatile private var cachedDailySources: Pair<Long, List<DailySourceMeta>>? = null
+
+    data class DailySourceMeta(val id: String, val label: String)
+
     private fun enc(s: String): String = URLEncoder.encode(s, StandardCharsets.UTF_8.name())
 
-    /** 从任意输入文本中提取 SBmusic 分享码（支持完整链接如 https://m.dnjcz.cn/?share=32KIfrgl 或纯码 32KIfrgl） */
+    /** 从任意输入文本中提取 SBmusic 分享码 */
     @JvmStatic
     fun extractShareCode(input: String?): String? {
         val raw = input?.trim().orEmpty()
@@ -74,7 +78,7 @@ object SbMusicApi {
                 connectTimeout = 8_000
                 readTimeout = timeoutMs
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "SBmusic-MC/1.0")
+                setRequestProperty("User-Agent", "SBmusic-MC/0.1")
                 val token = SbMusicConfig.token
                 if (token.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer $token")
@@ -110,15 +114,27 @@ object SbMusicApi {
         return try { e.asLong } catch (_: Exception) { 0L }
     }
 
-    /** 将 SBmusic 服务端返回的曲目对象转换为 NeteaseTrack（保留多源信息供解析与歌词使用） */
+    /** 将外部防盗链图片自动包装为 SBmusic 服务端 /api/proxy/image 代理链接 */
+    fun normalizeCoverUrl(raw: String, provider: String = ""): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return ""
+        if (s.startsWith("/")) return SbMusicConfig.absoluteUrl(s)
+        val https = if (s.startsWith("http://")) "https://" + s.removePrefix("http://") else s
+        val host = try { URL(https).host.lowercase() } catch (_: Exception) { return https }
+        if (host.contains("dnjcz.cn") || host.endsWith(".126.net") || host.endsWith(".163.com")) {
+            return https
+        }
+        val p = provider.ifBlank { "bilibili" }
+        return SbMusicConfig.apiBase() + "/api/proxy/image?url=${enc(https)}&provider=${enc(p)}"
+    }
+
+    /** 将 SBmusic 服务端返回的曲目对象转换为 NeteaseTrack（保留多源信息） */
     fun parseTrack(raw: JsonObject): NeteaseTrack? {
         val title = getString(raw, "title").ifEmpty { getString(raw, "name") }
         if (title.isBlank()) return null
         val artistRaw = getString(raw, "artist").ifEmpty { "未知歌手" }
         val artists = artistRaw.split("/", "、").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(artistRaw) }
         val album = getString(raw, "album")
-        val coverRaw = getString(raw, "cover")
-        val cover = if (coverRaw.startsWith("/")) SbMusicConfig.absoluteUrl(coverRaw) else coverRaw
         val durationSec = getLong(raw, "duration")
         val durationMs = if (durationSec > 10_000L) durationSec else durationSec * 1000L
 
@@ -127,6 +143,9 @@ object SbMusicApi {
         val firstSource = sources.firstOrNull { it.isJsonObject }?.asJsonObject
         val provider = getString(firstSource, "provider").ifEmpty { getString(raw, "provider") }
         val songId = getString(firstSource, "songId").ifEmpty { getString(raw, "songId") }
+
+        val coverRaw = getString(raw, "cover").ifEmpty { getString(firstSource, "cover") }
+        val cover = normalizeCoverUrl(coverRaw, provider)
 
         val nativeId = getString(raw, "id").ifEmpty {
             if (provider.isNotEmpty() && songId.isNotEmpty()) "$provider:$songId"
@@ -167,7 +186,7 @@ object SbMusicApi {
         }
     }
 
-    /** 刷新当前登录用户信息（读取真实 Casdoor/SBmusic 显示名称） */
+    /** 刷新当前登录用户信息 */
     fun refreshUser(): Boolean {
         SbMusicConfig.load()
         if (SbMusicConfig.token.isBlank()) return false
@@ -180,14 +199,13 @@ object SbMusicApi {
         return true
     }
 
-    /** 检查是否已配置有效 Token */
     val loggedIn: Boolean
         get() {
             SbMusicConfig.load()
             return SbMusicConfig.token.isNotBlank()
         }
 
-    /** 联合搜索（若输入为分享码/链接，优先返回分享内容） */
+    /** 联合搜索（支持分享码/链接直达） */
     fun search(query: String): List<NeteaseTrack> {
         val code = extractShareCode(query)
         if (code != null) {
@@ -198,11 +216,11 @@ object SbMusicApi {
         }
         val resp = requestJson("GET", "/api/search?q=${enc(query)}&limit=20") ?: return emptyList()
         if (resp.get("ok")?.asBoolean != true) return emptyList()
-        val arr = resp.getAsJsonArray("tracks") ?: resp.getAsJsonArray("items") ?: return emptyList()
+        val arr = resp.getAsJsonArray("items") ?: resp.getAsJsonArray("tracks") ?: return emptyList()
         return arr.mapNotNull { el -> if (el.isJsonObject) parseTrack(el.asJsonObject) else null }
     }
 
-    /** 调用 /api/track/resolve 智能解析最佳音频直链 */
+    /** 调用 /api/track/resolve 解析播放直链（适配后端 selected.playUrl 字段，默认排除 MC 无法解码的 m4a 视频流） */
     fun resolveStream(track: NeteaseTrack): NeteaseApi.SongUrl? {
         SbMusicConfig.load()
         val cached = sourceCache[track.nativeId]
@@ -224,73 +242,105 @@ object SbMusicApi {
             }
         }
 
+        // MC 内置解码器支持 MP3 / FLAC / Ogg Vorbis，排除仅返回 m4a/aac 的视频源
+        val excludeArr = JsonArray().apply { add(com.google.gson.JsonPrimitive("bilibili")) }
         val body = JsonObject().apply {
             add("sources", sources)
             addProperty("preferredQuality", SbMusicConfig.preferredQuality)
             addProperty("allowTrialFallback", true)
+            add("excludeProviders", excludeArr)
         }
         val resp = requestJson("POST", "/api/track/resolve", body, timeoutMs = 18_000) ?: return null
         if (resp.get("ok")?.asBoolean != true) return null
-        val rawUrl = getString(resp, "streamUrl").ifEmpty { getString(resp, "url") }
+
+        val sel = resp.getAsJsonObject("selected")
+        val rawUrl = getString(sel, "playUrl")
+            .ifEmpty { getString(sel, "directUrl") }
+            .ifEmpty { getString(resp, "streamUrl") }
+            .ifEmpty { getString(resp, "url") }
         if (rawUrl.isBlank()) return null
+
         val finalUrl = SbMusicConfig.absoluteUrl(rawUrl)
-        val trialOnly = resp.get("trialOnly")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
-        val replaced = resp.get("replaced")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+        val trialOnly = sel?.get("isTrial")?.takeIf { it.isJsonPrimitive }?.asBoolean == true ||
+            resp.get("trialOnly")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+        val replaced = resp.get("autoSwitched")?.takeIf { it.isJsonPrimitive }?.asBoolean == true ||
+            resp.get("replaced")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
         return NeteaseApi.SongUrl(finalUrl, trialOnly = trialOnly, replaced = replaced)
     }
 
-    /** 下载音频字节流（支持防盗链代理与相对路径） */
+    /** 下载音频字节流（跟随重定向） */
     fun downloadAudio(url: String): ByteArray? {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(SbMusicConfig.absoluteUrl(url)).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "SBmusic-MC/1.0")
-                if (SbMusicConfig.token.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer ${SbMusicConfig.token}")
+        var current = SbMusicConfig.absoluteUrl(url)
+        repeat(5) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 10_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "SBmusic-MC/0.1")
+                    if (current.startsWith(SbMusicConfig.apiBase()) && SbMusicConfig.token.isNotBlank()) {
+                        setRequestProperty("Authorization", "Bearer ${SbMusicConfig.token}")
+                    }
                 }
-            }
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: return null
+                    current = URL(URL(current), loc).toString()
+                    return@repeat
                 }
-                out.toByteArray()
+                if (code !in 200..299) return null
+                return conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            } catch (e: Exception) {
+                DangoLogger.warn("SBmusic audio download failed: {}", e.toString())
+                return null
+            } finally {
+                conn?.disconnect()
             }
-        } catch (e: Exception) {
-            DangoLogger.warn("SBmusic audio download failed: {}", e.toString())
-            null
-        } finally {
-            conn?.disconnect()
         }
+        return null
     }
 
-    /** 获取歌词（使用 /api/track/lyric，自动尝试缓存的第一个音源） */
+    /** 获取歌词（依次尝试全部可用候选源，避免首源无歌词导致空白） */
     fun fetchLyricRaw(track: NeteaseTrack): String {
+        val candidates = ArrayList<Triple<String, String, String>>()
         val cached = sourceCache[track.nativeId]
-        val pair = if (cached != null && cached.size() > 0) {
-            val s = cached.get(0)?.takeIf { it.isJsonObject }?.asJsonObject
-            getString(s, "provider") to getString(s, "songId")
-        } else {
-            val idx = track.mediaId.indexOf(':')
-            if (idx > 0) track.mediaId.substring(0, idx) to track.mediaId.substring(idx + 1)
-            else "" to ""
+        if (cached != null && cached.size() > 0) {
+            for (el in cached) {
+                val s = el as? JsonObject ?: continue
+                val p = getString(s, "provider")
+                val id = getString(s, "songId")
+                val alb = getString(s, "albumId")
+                if (p.isNotEmpty() && id.isNotEmpty()) candidates.add(Triple(p, id, alb))
+            }
         }
-        val (provider, songId) = pair
-        if (provider.isEmpty() || songId.isEmpty()) return ""
-        val q = "/api/track/lyric?provider=${enc(provider)}&songId=${enc(songId)}" +
-            if (track.albumId.isNotEmpty()) "&albumId=${enc(track.albumId)}" else ""
-        val resp = requestJson("GET", q) ?: return ""
-        return getString(resp, "lyric")
+        if (candidates.isEmpty()) {
+            val idx = track.mediaId.indexOf(':')
+            if (idx > 0) {
+                candidates.add(Triple(track.mediaId.substring(0, idx), track.mediaId.substring(idx + 1), track.albumId))
+            }
+        }
+        for ((provider, songId, alb) in candidates.take(4)) {
+            val q = "/api/track/lyric?provider=${enc(provider)}&songId=${enc(songId)}" +
+                if (alb.isNotEmpty()) "&albumId=${enc(alb)}" else ""
+            val resp = requestJson("GET", q, timeoutMs = 8_000) ?: continue
+            val lyric = getString(resp, "lyric")
+            if (lyric.isNotBlank()) return lyric
+        }
+        return ""
     }
 
-    /** 统一收藏夹（包含本站收藏、本地收藏及各平台收藏） */
+    /** 统一收藏夹 */
     fun fetchAllFavorites(): List<NeteaseTrack> {
         if (!loggedIn) return emptyList()
         val resp = requestJson("GET", "/api/account/favorites/all", timeoutMs = 20_000) ?: return emptyList()
@@ -299,14 +349,52 @@ object SbMusicApi {
         return arr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
     }
 
-    /** 每日推荐 */
+    /** 一次性获取可用日推源并缓存首份推荐（避免串行 4 次请求卡死） */
+    fun fetchAvailableDailySources(): List<DailySourceMeta> {
+        if (!loggedIn) return emptyList()
+        val now = System.currentTimeMillis()
+        cachedDailySources?.let { (at, list) ->
+            if (now - at < 5 * 60_000L && list.isNotEmpty()) return list
+        }
+        val resp = requestJson("GET", "/api/recommend/daily?source=auto", timeoutMs = 15_000) ?: return listOf(DailySourceMeta("self", "每日推荐"))
+        val srcArr = resp.getAsJsonArray("availableSources")
+        val metas = if (srcArr != null && srcArr.size() > 0) {
+            srcArr.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val id = getString(o, "id")
+                val label = getString(o, "label").ifBlank { id }
+                if (id.isBlank()) null else DailySourceMeta(id, label)
+            }
+        } else listOf(DailySourceMeta("self", "每日推荐"))
+
+        val activeSource = getString(resp, "source").ifBlank { "self" }
+        val itemsArr = resp.getAsJsonArray("items") ?: resp.getAsJsonArray("tracks")
+        if (itemsArr != null) {
+            val parsed = itemsArr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+            dailyCache[activeSource] = now to parsed
+        }
+        cachedDailySources = now to metas
+        return metas
+    }
+
+    /** 每日推荐（带 5 分钟缓存） */
     fun fetchDaily(source: String = "self"): List<NeteaseTrack> {
         if (!loggedIn) return emptyList()
+        val now = System.currentTimeMillis()
+        dailyCache[source]?.let { (at, list) ->
+            if (now - at < 5 * 60_000L && list.isNotEmpty()) return list
+        }
         val resp = requestJson("GET", "/api/recommend/daily?source=${enc(source)}", timeoutMs = 20_000) ?: return emptyList()
         if (resp.get("ok")?.asBoolean != true) return emptyList()
-        val arr = resp.getAsJsonArray("tracks") ?: resp.getAsJsonArray("items") ?: return emptyList()
-        return arr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+        val arr = resp.getAsJsonArray("items") ?: resp.getAsJsonArray("tracks") ?: return emptyList()
+        val list = arr.mapNotNull { if (it.isJsonObject) parseTrack(it.asJsonObject) else null }
+        if (list.isNotEmpty()) dailyCache[source] = now to list
+        return list
     }
+
+    /** 获取指定日推源的缓存首曲封面（不发额外 HTTP） */
+    fun cachedDailyCover(source: String): String =
+        dailyCache[source]?.second?.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
 
     /** 解析分享结果 */
     data class ShareResult(val code: String, val type: String, val title: String, val subtitle: String, val tracks: List<NeteaseTrack>)
@@ -345,7 +433,7 @@ object SbMusicApi {
             shareCodeByPlaylistId[pid] = code
             val title = getString(o, "title").ifEmpty { "分享歌单 $code" }
             val count = getLong(o, "trackCount").toInt()
-            val cover = getString(o, "cover").let { if (it.startsWith("/")) SbMusicConfig.absoluteUrl(it) else it }
+            val cover = normalizeCoverUrl(getString(o, "cover"))
             out.add(NeteasePlaylist(pid, "[只读] $title", count, cover, false))
         }
         return out
@@ -363,7 +451,7 @@ object SbMusicApi {
         }
     }
 
-    /** 上报听歌时长心跳（秒），计入 SBmusic 听歌时长榜单 */
+    /** 上报听歌时长心跳（秒） */
     fun sendHeartbeat(seconds: Int = 15) {
         if (!SbMusicConfig.reportListeningStats || !loggedIn) return
         val body = JsonObject().apply {
@@ -398,5 +486,13 @@ object SbMusicApi {
         val st = getString(resp, "status")
         val tk = getString(resp, "token")
         return QrStatus(st.ifBlank { "pending" }, tk)
+    }
+
+    /** 清空登出缓存 */
+    fun clearCaches() {
+        dailyCache.clear()
+        cachedDailySources = null
+        dynamicSharePlaylists.clear()
+        shareCodeByPlaylistId.clear()
     }
 }

@@ -493,7 +493,8 @@ object MusicPlayer {
                 fail(gen, if (e is SourceAccessException) e.message.orEmpty() else "加载失败：" + describe(e))
             } else {
                 DangoLogger.warn("Source {} load failed: {}", track.source.key, e.javaClass.simpleName)
-                fail(gen, if (e is SourceAccessException) e.message.orEmpty() else "Playback request failed. Check your connection or log in again.")
+                val fallbackMsg = if (track.source == MusicSource.SBMUSIC) "播放请求失败，请检查网络连接或重新登录。" else "Playback request failed. Check your connection or log in again."
+                fail(gen, if (e is SourceAccessException) e.message.orEmpty() else fallbackMsg)
             }
         }
     }

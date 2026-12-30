@@ -68,11 +68,20 @@ object SbMusicUpdater {
         null
     }
 
-    /** 定位 mods 目录 */
+    /** 定位 mods 目录（优先当前 Jar 所在目录，其次反射读取 Fabric gameDir/mods） */
     private fun modsDir(): File {
         val cur = currentModJar()
         if (cur?.parentFile != null && cur.parentFile.name.equals("mods", ignoreCase = true)) {
             return cur.parentFile
+        }
+        try {
+            val loaderCls = Class.forName("net.fabricmc.loader.api.FabricLoader")
+            val inst = loaderCls.getMethod("getInstance").invoke(null)
+            val gameDir = loaderCls.getMethod("getGameDir").invoke(inst) as? java.nio.file.Path
+            if (gameDir != null) {
+                return gameDir.resolve("mods").toFile().apply { mkdirs() }
+            }
+        } catch (_: Throwable) {
         }
         return File("mods").apply { mkdirs() }
     }
@@ -240,7 +249,7 @@ object SbMusicUpdater {
         }
     }
 
-    /** 退出游戏时清理旧版本 Jar（Windows 若被 JVM 锁定，则生成一次性延时清理脚本） */
+    /** 退出游戏时清理旧版本 Jar（Windows 使用 UTF-16LE Base64 PowerShell 命令，完全免疫中文路径） */
     private fun installShutdownCleanup(newJar: File) {
         if (!hookInstalled.compareAndSet(false, true)) return
         val oldJar = currentModJar() ?: return
@@ -250,15 +259,10 @@ object SbMusicUpdater {
                 if (oldJar.exists() && !oldJar.delete()) {
                     val isWin = System.getProperty("os.name").orEmpty().lowercase().contains("win")
                     if (isWin) {
-                        val bat = File.createTempFile("sbmusic_cleanup_", ".bat")
-                        bat.writeText(
-                            "@echo off\r\n" +
-                                "timeout /t 2 /nobreak >nul\r\n" +
-                                "del /f /q \"${oldJar.absolutePath}\"\r\n" +
-                                "del /f /q \"%~f0\"\r\n",
-                            StandardCharsets.UTF_8,
-                        )
-                        ProcessBuilder("cmd", "/c", "start", "", "/min", bat.absolutePath).start()
+                        val escapedPath = oldJar.absolutePath.replace("'", "''")
+                        val ps = "Start-Sleep -Seconds 2; Remove-Item -LiteralPath '$escapedPath' -Force -ErrorAction SilentlyContinue"
+                        val encoded = java.util.Base64.getEncoder().encodeToString(ps.toByteArray(Charsets.UTF_16LE))
+                        ProcessBuilder("powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded).start()
                     } else {
                         oldJar.deleteOnExit()
                     }

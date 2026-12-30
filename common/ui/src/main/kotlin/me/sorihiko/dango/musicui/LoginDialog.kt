@@ -40,7 +40,7 @@ internal class LoginDialog(private val screen: MusicScreen) {
     /** 酷狗：普通版和概念版两个码并排 */
     private val dual: Boolean get() = provider == MusicSource.KUGOU
 
-    private var sbStatus = ""
+    @Volatile private var sbStatus = ""
     @Volatile private var sbQrId = ""
     @Volatile private var sbQrImg: java.awt.image.BufferedImage? = null
     @Volatile private var sbQrVersion = 0
@@ -168,15 +168,19 @@ internal class LoginDialog(private val screen: MusicScreen) {
             } else {
                 sbStatus = "正在验证登录..."
                 Thread({
+                    val prevToken = me.sorihiko.dango.music.SbMusicConfig.token
                     me.sorihiko.dango.music.SbMusicConfig.token = clip
-                    me.sorihiko.dango.music.SbMusicConfig.save()
                     val ok = me.sorihiko.dango.music.SbMusicApi.refreshUser()
                     if (ok) {
+                        me.sorihiko.dango.music.SbMusicConfig.save()
                         sbStatus = "登录成功！"
                         showing = false
                         Library.refreshAll()
                     } else {
-                        sbStatus = "验证失败，请确认 Token 是否正确"
+                        // 验证失败立即回滚并清空无效 Token，防止误判为已登录
+                        me.sorihiko.dango.music.SbMusicConfig.token = prevToken
+                        me.sorihiko.dango.music.SbMusicConfig.save()
+                        sbStatus = "验证失败：Token 无效或已过期"
                     }
                 }, "SBmusic-Login").apply { isDaemon = true }.start()
             }

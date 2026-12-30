@@ -241,7 +241,32 @@ public class SbMusicConfigScreen extends Screen {
         cfg.setNotifyUpdate(notifyUpdate);
         cfg.setVolumeNormalize(volumeNormalize);
         cfg.setVolumeLevel(volumeLevel);
-        if (tokenBox != null) cfg.setToken(tokenBox.getValue().trim());
+        if (tokenBox != null) {
+            String newToken = tokenBox.getValue().trim();
+            String oldToken = cfg.getToken();
+            if (refreshUser && !newToken.isEmpty() && !newToken.equals(oldToken)) {
+                cfg.setToken(newToken);
+                cfg.save();
+                new Thread(() -> {
+                    boolean ok = false;
+                    try {
+                        ok = SbMusicApi.INSTANCE.refreshUser();
+                    } catch (Throwable ignored) {}
+                    if (!ok) {
+                        cfg.setToken(oldToken);
+                        cfg.save();
+                        Minecraft mc = Minecraft.getInstance();
+                        mc.execute(() -> {
+                            if (mc.player != null) {
+                                mc.player.sendSystemMessage(Component.literal("§c[SBmusic-MC] Token 验证失败，已恢复原登录态"));
+                            }
+                        });
+                    }
+                }, "SBmusic-UserRefresh").start();
+                return;
+            }
+            cfg.setToken(newToken);
+        }
         if (serverUrlBox != null) {
             String url = serverUrlBox.getValue().trim();
             cfg.setServerUrl(url.isEmpty() ? SbMusicConfig.DEFAULT_SERVER_URL : url);
@@ -284,7 +309,8 @@ public class SbMusicConfigScreen extends Screen {
 
         String updMsg = SbMusicUpdater.INSTANCE.getMessage();
         if (updMsg != null && !updMsg.isBlank()) {
-            graphics.centeredText(this.font, updMsg, cx, updMsgY, 0xFF58A6FF);
+            String shownMsg = this.font.plainSubstrByWidth(updMsg, availW);
+            graphics.centeredText(this.font, shownMsg, cx, updMsgY, 0xFF58A6FF);
         }
 
         graphics.text(this.font, compact ? "Token" : "SBmusic Bearer Token（登录态凭证）", leftX, tokenLabelY, 0xFFCCCCCC);

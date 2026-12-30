@@ -178,16 +178,27 @@ class CoverArt {
     }
 
     private fun httpGet(url: String): ByteArray? {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 6000
-            conn.readTimeout = 8000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 DangoMusic")
-            if (conn.responseCode !in 200..299) return null
-            return conn.inputStream.use { it.readBytes() }
-        } finally {
-            conn.disconnect()
+        var current = url
+        repeat(5) {
+            val conn = URL(current).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 6000
+                conn.readTimeout = 8000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("User-Agent", "SBmusic-MC/0.1.0")
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (loc.isEmpty()) return null
+                    current = try { java.net.URI(current).resolve(loc).toString() } catch (_: Exception) { loc }
+                    return@repeat
+                }
+                if (code !in 200..299) return null
+                return conn.inputStream.use { it.readBytes() }
+            } finally {
+                conn.disconnect()
+            }
         }
+        return null
     }
 }

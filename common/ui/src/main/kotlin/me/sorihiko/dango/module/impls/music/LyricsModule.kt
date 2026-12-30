@@ -546,14 +546,23 @@ class LyricsModule : Module() {
         val scale = platform.guiScale.coerceAtLeast(1)
         val screenW = platform.windowWidth.toFloat() / scale
         val screenH = platform.windowHeight.toFloat() / scale
-        val textW = DangoClient.gfx.text.pixelWidth(line).toFloat()
+        val maxW = (screenW - 24f).coerceAtLeast(80f)
+        var shown = line
+        val pen = DangoClient.gfx.text
+        if (pen.pixelWidth(shown) > maxW) {
+            while (shown.length > 1 && pen.pixelWidth("$shown…") > maxW) {
+                shown = shown.dropLast(1)
+            }
+            shown = "$shown…"
+        }
+        val textW = pen.pixelWidth(shown).toFloat()
         val x = (screenW - textW) / 2f
-        val y = (screenH - 56f).coerceAtLeast(16f)
+        val y = (screenH - 64f).coerceAtLeast(16f)
 
         val hud = DangoClient.gfx.hud
         hud.begin()
         hud.rect((x - 8f).toInt(), (y - 4f).toInt(), (x + textW + 8f).toInt(), (y + 12f).toInt(), 0xB80C121C.toInt())
-        hud.text(line, x, y, 0xFFF2F6FF.toInt(), true)
+        hud.text(shown, x, y, 0xFFF2F6FF.toInt(), true)
         hud.end()
     }
 

@@ -35,11 +35,11 @@ import me.sorihiko.dango.update.UpdateChecker
 class NeteaseMusicModule : Module() {
 
     @ModuleValue("Music source", "Select a music provider")
-    private val musicSource = IntValue(0, 2, 0)
+    private val musicSource = IntValue(0, 3, MusicSource.SBMUSIC.ordinal)
 
     fun selectSource(source: MusicSource) {
-        musicSource.setValue(source.ordinal)
-        MusicSources.selected = source
+        musicSource.setValue(MusicSource.SBMUSIC.ordinal)
+        MusicSources.selected = MusicSource.SBMUSIC
     }
 
     @ModuleValue("Volume", "Playback volume")
@@ -107,7 +107,7 @@ class NeteaseMusicModule : Module() {
     private val repeatOne = BooleanValue(false)
 
     @ModuleValue("Open key", "Key that opens the player")
-    val openKey = IntValue(-100, 255, Keys.M)
+    val openKey = IntValue(-100, 255, Keys.I)
 
     // 其它快捷键：默认都不绑定（0 = 无），在播放器设置里自己设
     @ModuleValue("Play / Pause", "Hotkey to play or pause")
@@ -324,7 +324,7 @@ class NeteaseMusicModule : Module() {
     fun onTick(e: TickEvent) {
         // 即使播放器被关闭，也要初始化并保存界面语言。
         applyLanguage()
-        MusicSources.selected = MusicSource.values()[musicSource.value]
+        MusicSources.selected = MusicSource.SBMUSIC
         DangoMusic.instance.platform.syncKeyBindings(keyBindings)
         UpdateChecker.tick(checkUpdates.get())
         // 别的播放器：开关变了才启动 / 关掉后台读取

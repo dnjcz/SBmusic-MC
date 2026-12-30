@@ -73,9 +73,9 @@ object ListenParty {
     /** 成员权限等级（默认为 ALL） */
     @Volatile var memberPerm: MemberPerm = MemberPerm.ALL
         private set
-    /** 房主待审批的点歌申请（仅 REQUEST 模式下使用） */
-    @Volatile var pendingApproval: PartyRequest? = null
-        private set
+    /** 房主待审批的点歌申请队列（避免多人同时点歌相互覆盖） */
+    private val approvalQueue = java.util.concurrent.ConcurrentLinkedQueue<PartyRequest>()
+    val pendingApproval: PartyRequest? get() = approvalQueue.peek()
     /** 成员现在能不能控制播放 */
     val canControl: Boolean get() = role == Role.MEMBER && memberControl == true
     /** 给界面看的状态 / 错误信息 */
@@ -278,7 +278,7 @@ object ListenParty {
                 transport = net
                 if (isAbandoned(room.asJsonObject)) return@execute fail("房间 $c 已经没人了")
                 val protocol = room.asJsonObject.get("protocol")?.asInt ?: 1
-                if (protocol !in 1..3) return@execute fail("This room requires a newer DangoMusic version.")
+                if (protocol !in 1..3) return@execute fail("此房间需要更新版本的 SBmusic-MC。")
                 val me = JsonObject().apply {
                     addProperty("name", myName())
                     add("lastSeen", sv())
@@ -330,7 +330,7 @@ object ListenParty {
         remote = null
         memberControl = null
         memberPerm = MemberPerm.ALL
-        pendingApproval = null
+        approvalQueue.clear()
         pendingReq = null
         roomProtocol = 1
         requestedKey = ""
@@ -363,8 +363,7 @@ object ListenParty {
 
     /** 房主：同意待审批的点歌请求（自动插队到下一首） */
     fun approvePending() {
-        val req = pendingApproval ?: return
-        pendingApproval = null
+        val req = approvalQueue.poll() ?: return
         req.track?.let { track ->
             if (supportsSource(track.source)) {
                 MusicPlayer.insertNext(track)
@@ -377,8 +376,7 @@ object ListenParty {
 
     /** 房主：拒绝待审批的点歌请求 */
     fun rejectPending() {
-        val req = pendingApproval ?: return
-        pendingApproval = null
+        val req = approvalQueue.poll() ?: return
         status = "已拒绝 ${req.name} 的点歌申请"
     }
 
@@ -606,7 +604,7 @@ object ListenParty {
         when (memberPerm) {
             MemberPerm.REQUEST -> {
                 if (r.op == PartyRequest.PLAY && r.track != null && supportsSource(r.track.source)) {
-                    pendingApproval = r
+                    approvalQueue.offer(r)
                     status = "${r.name} 申请点歌：${r.track.name}"
                 }
                 return

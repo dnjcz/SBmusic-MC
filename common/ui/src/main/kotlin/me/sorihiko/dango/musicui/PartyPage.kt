@@ -105,7 +105,9 @@ internal class PartyPage(private val screen: MusicScreen) {
             y += 18f
             // 人多、窗口矮时只列得下几位就列几位（最多 10 位），剩下的写"还有 N 人"，
             // 免得下面的离开 / 重新同步按钮和房主开关被挤到胶囊后面、超出页面点不到
-            val below = 10f + 50f + (if (role == ListenParty.Role.HOST) 36f else 0f) + 32f + 24f
+            val permH = if (role == ListenParty.Role.HOST && ListenParty.memberControl == true) 34f else 0f
+            val approveH = if (role == ListenParty.Role.HOST && ListenParty.pendingApproval != null) 58f else 0f
+            val below = 10f + 50f + (if (role == ListenParty.Role.HOST) 36f else 0f) + permH + approveH + 32f + 24f
             val limit = area.bottom - below
             var drawn = 0
             for (m in list.take(10)) {

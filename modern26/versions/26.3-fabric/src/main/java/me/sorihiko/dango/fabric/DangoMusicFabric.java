@@ -46,12 +46,40 @@ public class DangoMusicFabric implements ClientModInitializer {
                 }))
                 .then(ClientCommands.literal("share")
                     .then(ClientCommands.argument("code", StringArgumentType.greedyString()).executes(ctx -> {
-                        String code = StringArgumentType.getString(ctx, "code");
+                        String code = StringArgumentType.getString(ctx, "code").trim();
+                        if (!me.sorihiko.dango.music.SbMusicApi.INSTANCE.getLoggedIn()) {
+                            ctx.getSource().sendFeedback(Component.literal("§b[SBmusic-MC] §c请先按 I 登录 SBmusic 后再播放分享内容"));
+                            return 0;
+                        }
                         ctx.getSource().sendFeedback(Component.literal("§b[SBmusic-MC] §f正在加载分享内容：" + code));
                         new Thread(() -> {
-                            var res = me.sorihiko.dango.music.SbMusicApi.INSTANCE.fetchShare(code);
-                            if (res != null && !res.getTracks().isEmpty()) {
+                            Minecraft mc = Minecraft.getInstance();
+                            try {
+                                var res = me.sorihiko.dango.music.SbMusicApi.INSTANCE.fetchShare(code);
+                                if (res == null || res.getTracks().isEmpty()) {
+                                    mc.execute(() -> {
+                                        if (mc.player != null) {
+                                            mc.player.sendSystemMessage(Component.literal("§b[SBmusic-MC] §c分享内容不存在、已过期或为空：" + code));
+                                        }
+                                    });
+                                    return;
+                                }
                                 me.sorihiko.dango.music.MusicPlayer.INSTANCE.playQueue(res.getTracks(), 0, null);
+                                String firstTitle = res.getTracks().get(0).getName();
+                                int count = res.getTracks().size();
+                                mc.execute(() -> {
+                                    if (mc.player != null) {
+                                        mc.player.sendSystemMessage(Component.literal(
+                                            "§b[SBmusic-MC] §a正在播放：" + firstTitle + (count > 1 ? " §7(共 " + count + " 首)" : "")
+                                        ));
+                                    }
+                                });
+                            } catch (Throwable t) {
+                                mc.execute(() -> {
+                                    if (mc.player != null) {
+                                        mc.player.sendSystemMessage(Component.literal("§b[SBmusic-MC] §c加载分享失败，请检查网络连接"));
+                                    }
+                                });
                             }
                         }, "SBmusic-SharePlay").start();
                         return 1;

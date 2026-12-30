@@ -5,17 +5,13 @@ import me.sorihiko.dango.lyrics.Lyrics
 import java.util.regex.Pattern
 
 /**
- * SBmusic 音源适配器：
- * - 搜索（支持关键词、分享码、分享链接）
- * - 智能多源播放解析（/api/track/resolve）
- * - 歌词解析（/api/track/lyric）
- * - 统一收藏夹 / 每日推荐 / 只读分享歌单
+ * SBmusic 音源适配器
  */
 object SbMusicSource : MusicSourceApi {
     override val source = MusicSource.SBMUSIC
 
     override val libraryWarning: String
-        get() = if (SbMusicApi.loggedIn) "" else "未登录 SBmusic，请先在设置页填写 Token（仍可搜索与播放分享码）"
+        get() = if (SbMusicApi.loggedIn) "" else "请先扫码或粘贴 Token 登录 SBmusic"
 
     override fun search(query: String): List<NeteaseTrack> = SbMusicApi.search(query)
 
@@ -29,29 +25,39 @@ object SbMusicSource : MusicSourceApi {
 
     override fun playlists(): List<NeteasePlaylist> {
         if (!SbMusicApi.loggedIn) return emptyList()
+        val defaultCover = SbMusicConfig.absoluteUrl("/icon.jpg")
+        // 标记 owned = true，使首页空闲态能直接显示「播放我喜欢的」
         val base = listOf(
-            NeteasePlaylist(SbMusicApi.UNIFIED_PLAYLIST_ID, "统一收藏夹 (SBmusic)", 0, "", false),
+            NeteasePlaylist(SbMusicApi.UNIFIED_PLAYLIST_ID, "统一收藏夹", 0, defaultCover, true),
         )
         return base + SbMusicApi.fetchSubscribedShares()
     }
 
     override fun recommend(): List<NeteasePlaylist> {
         if (!SbMusicApi.loggedIn) return emptyList()
-        return listOf(
-            NeteasePlaylist(SbMusicApi.DAILY_SELF_PLAYLIST_ID, "SBmusic 每日推荐", 30, "", false),
-            NeteasePlaylist(SbMusicApi.DAILY_NETEASE_PLAYLIST_ID, "网易云日推 (经 SBmusic)", 30, "", false),
-            NeteasePlaylist(SbMusicApi.DAILY_KUGOU_PLAYLIST_ID, "酷狗日推 (经 SBmusic)", 30, "", false),
-            NeteasePlaylist(SbMusicApi.DAILY_QISHUI_PLAYLIST_ID, "汽水日推 (经 SBmusic)", 30, "", false),
-        )
+        val defaultCover = SbMusicConfig.absoluteUrl("/icon.jpg")
+        // 仅发 1 次请求获取用户实际可用的日推源
+        val metas = SbMusicApi.fetchAvailableDailySources()
+        return metas.mapNotNull { meta ->
+            val pid = when (meta.id) {
+                "self" -> SbMusicApi.DAILY_SELF_PLAYLIST_ID
+                "netease" -> SbMusicApi.DAILY_NETEASE_PLAYLIST_ID
+                "kugou" -> SbMusicApi.DAILY_KUGOU_PLAYLIST_ID
+                "qishui" -> SbMusicApi.DAILY_QISHUI_PLAYLIST_ID
+                else -> return@mapNotNull null
+            }
+            val cover = SbMusicApi.cachedDailyCover(meta.id).ifBlank { defaultCover }
+            NeteasePlaylist(pid, meta.label, 30, cover, false)
+        }
     }
 
     override fun playlistTracks(id: Long): List<NeteaseTrack> = SbMusicApi.resolvePlaylistTracks(id)
 
     private val LRC_LINE = Pattern.compile("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?](.*)""")
 
-    /** 简易 LRC 解析器（复用 DangoMusic 的 LyricLine/Lyrics 3D 渲染模型） */
+    /** 支持双语翻译合并的 LRC 解析器（同一时间戳第二行自动作为 translation） */
     private fun parseLrc(lrc: String): Lyrics? {
-        val lines = ArrayList<LyricLine>()
+        val ordered = LinkedHashMap<Long, MutableList<String>>()
         for (rawLine in lrc.lineSequence()) {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) continue
@@ -68,10 +74,15 @@ object SbMusicSource : MusicSourceApi {
             }
             val text = m.group(4).trim()
             if (text.isEmpty()) continue
-            lines.add(LyricLine(min * 60_000L + sec * 1_000L + ms, text))
+            val timeMs = min * 60_000L + sec * 1_000L + ms
+            ordered.getOrPut(timeMs) { ArrayList(2) }.add(text)
         }
-        if (lines.isEmpty()) return null
-        lines.sortBy { it.timeMs }
+        if (ordered.isEmpty()) return null
+        val lines = ordered.entries.sortedBy { it.key }.map { (timeMs, texts) ->
+            val primary = texts[0]
+            val trans = texts.getOrNull(1)?.takeIf { it != primary }
+            LyricLine(timeMs, primary, translation = trans)
+        }
         return Lyrics(lines, "SBmusic")
     }
 }

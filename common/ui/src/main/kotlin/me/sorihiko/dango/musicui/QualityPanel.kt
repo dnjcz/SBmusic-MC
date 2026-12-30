@@ -105,7 +105,16 @@ internal class QualityPanel(private val ui: Ui) {
             }
             ui.hits += r to {
                 open = false
-                if (q != selected) MusicPlayer.reloadWithQuality(q)
+                if (q != selected) {
+                    val sbQ = when (q) {
+                        AudioQuality.LOSSLESS -> "flac"
+                        AudioQuality.HIGH -> "320k"
+                        AudioQuality.STANDARD -> "standard"
+                    }
+                    me.sorihiko.dango.music.SbMusicConfig.preferredQuality = sbQ
+                    me.sorihiko.dango.music.SbMusicConfig.save()
+                    MusicPlayer.reloadWithQuality(q)
+                }
             }
             y += rowH
         }

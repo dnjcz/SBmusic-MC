@@ -888,6 +888,12 @@ class MusicScreen(
             return
         }
         if (login.visible) {
+            if (keyCode != Keys.NONE && keyCode == module.openKey.value && !openKeyHeld) {
+                openKeyHeld = true
+                module.consumeOpenKey()
+                login.close()
+                return
+            }
             login.keyTyped(keyCode)
             return
         }
