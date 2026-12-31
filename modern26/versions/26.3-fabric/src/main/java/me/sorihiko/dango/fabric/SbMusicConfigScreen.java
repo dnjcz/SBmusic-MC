@@ -292,7 +292,7 @@ public class SbMusicConfigScreen extends Screen {
             graphics.centeredText(this.font, this.title, cx, 8, 0xFFFFFFFF);
             graphics.centeredText(
                 this.font,
-                "版本 " + SbMusicUpdater.CURRENT_VERSION + " · " + SbMusicConfig.INSTANCE.displayName(),
+                "版本 " + SbMusicUpdater.INSTANCE.getCURRENT_VERSION() + " · " + SbMusicConfig.INSTANCE.displayName(),
                 cx,
                 subtitleY,
                 0xFFA0B4CC
@@ -300,7 +300,7 @@ public class SbMusicConfigScreen extends Screen {
         } else {
             graphics.centeredText(
                 this.font,
-                "SBmusic-MC " + SbMusicUpdater.CURRENT_VERSION + " · " + SbMusicConfig.INSTANCE.displayName(),
+                "SBmusic-MC " + SbMusicUpdater.INSTANCE.getCURRENT_VERSION() + " · " + SbMusicConfig.INSTANCE.displayName(),
                 cx,
                 6,
                 0xFFFFFFFF
