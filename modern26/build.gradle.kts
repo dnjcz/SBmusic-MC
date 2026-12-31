@@ -45,6 +45,7 @@ subprojects {
 
     repositories {
         mavenCentral()
+        maven("https://maven.terraformersmc.com/")
     }
 
     val shared = rootProject.file("../modern/src")
@@ -85,6 +86,8 @@ subprojects {
             val modMenuJar = file("G:/.minecraft/versions/新建文件夹/.minecraft/versions/SBmusic/mods/[模组菜单] modmenu-21.0.3.jar")
             if (modMenuJar.exists()) {
                 "compileOnly"(files(modMenuJar))
+            } else {
+                "compileOnly"("com.terraformersmc:modmenu:21.0.3")
             }
         }
         "shade"("me.sorihiko.dango:core:$modVersion")
