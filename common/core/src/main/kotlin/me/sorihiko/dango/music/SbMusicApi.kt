@@ -356,7 +356,7 @@ object SbMusicApi {
             directFallbackCache[finalUrl] = fallbackUrl
         }
         val headersObj = sel?.getAsJsonObject("headers")
-        if (headersObj != null && headersObj.size() > 0) {
+        if (headersObj != null) {
             val map = LinkedHashMap<String, String>()
             headersObj.entrySet().forEach { (k, v) ->
                 if (v.isJsonPrimitive) map[k] = v.asString
