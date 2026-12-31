@@ -20,8 +20,26 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - 下载到 mods/ 目录（先写 .tmp 再原子重命名），退出游戏时自动清理旧 Jar
  */
 object SbMusicUpdater {
-    const val CURRENT_VERSION = "V0.1.0"
-    const val CURRENT_BUILD = 1
+    private val buildProps: java.util.Properties by lazy {
+        java.util.Properties().apply {
+            try {
+                SbMusicUpdater::class.java.classLoader
+                    ?.getResourceAsStream("dangomusic-build.properties")
+                    ?.use { load(it) }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    val CURRENT_VERSION: String
+        get() {
+            val raw = buildProps.getProperty("version")?.trim().orEmpty()
+            if (raw.isEmpty()) return "V0.1.0"
+            return if (raw.startsWith("V", ignoreCase = true)) raw.uppercase() else "V$raw"
+        }
+
+    val CURRENT_BUILD: Int
+        get() = buildProps.getProperty("build")?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+
     const val PLATFORM = "mc-fabric"
 
     enum class Status { IDLE, CHECKING, UP_TO_DATE, UPDATE_AVAILABLE, DOWNLOADING, READY_TO_RESTART, ERROR }
