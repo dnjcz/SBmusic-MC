@@ -340,13 +340,29 @@ object SbMusicApi {
         if (resp.get("ok")?.asBoolean != true) return null
 
         val sel = resp.getAsJsonObject("selected")
-        val rawUrl = getString(sel, "playUrl")
-            .ifEmpty { getString(sel, "directUrl") }
+        val directUrl = getString(sel, "directUrl")
+        val proxyUrl = getString(sel, "proxyUrl")
+        val playUrl = getString(sel, "playUrl")
             .ifEmpty { getString(resp, "streamUrl") }
             .ifEmpty { getString(resp, "url") }
+
+        val fallbackRaw = proxyUrl.ifEmpty { playUrl }
+        val rawUrl = directUrl.ifEmpty { fallbackRaw }
         if (rawUrl.isBlank()) return null
 
         val finalUrl = SbMusicConfig.absoluteUrl(rawUrl)
+        val fallbackUrl = if (fallbackRaw.isNotBlank()) SbMusicConfig.absoluteUrl(fallbackRaw) else ""
+        if (directUrl.isNotBlank() && fallbackUrl.isNotBlank() && fallbackUrl != finalUrl) {
+            directFallbackCache[finalUrl] = fallbackUrl
+        }
+        val headersObj = sel?.getAsJsonObject("headers")
+        if (headersObj != null && headersObj.size() > 0) {
+            val map = LinkedHashMap<String, String>()
+            headersObj.entrySet().forEach { (k, v) ->
+                if (v.isJsonPrimitive) map[k] = v.asString
+            }
+            if (map.isNotEmpty()) directHeadersCache[finalUrl] = map
+        }
         val trialOnly = sel?.get("isTrial")?.takeIf { it.isJsonPrimitive }?.asBoolean == true ||
             resp.get("trialOnly")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
         val replaced = resp.get("autoSwitched")?.takeIf { it.isJsonPrimitive }?.asBoolean == true ||
@@ -354,9 +370,26 @@ object SbMusicApi {
         return NeteaseApi.SongUrl(finalUrl, trialOnly = trialOnly, replaced = replaced)
     }
 
-    /** 下载音频字节流（跟随重定向） */
+    private val directFallbackCache = ConcurrentHashMap<String, String>()
+    private val directHeadersCache = ConcurrentHashMap<String, Map<String, String>>()
+
+    /** 下载音频字节流（跟随重定向；若直连 CDN 失败则自动回退 proxyUrl） */
     fun downloadAudio(url: String): ByteArray? {
-        var current = SbMusicConfig.absoluteUrl(url)
+        val absUrl = SbMusicConfig.absoluteUrl(url)
+        val directHeaders = directHeadersCache[absUrl]
+        val firstAttempt = downloadAudioOnce(absUrl, directHeaders)
+        if (firstAttempt != null) return firstAttempt
+
+        val fallback = directFallbackCache[absUrl]
+        if (!fallback.isNullOrBlank() && fallback != absUrl) {
+            DangoLogger.info("SBmusic direct stream failed, falling back to proxy: {}", fallback)
+            return downloadAudioOnce(fallback, null)
+        }
+        return null
+    }
+
+    private fun downloadAudioOnce(url: String, extraHeaders: Map<String, String>?): ByteArray? {
+        var current = url
         repeat(5) {
             var conn: HttpURLConnection? = null
             try {
@@ -366,6 +399,9 @@ object SbMusicApi {
                     connectTimeout = 10_000
                     readTimeout = 30_000
                     setRequestProperty("User-Agent", "SBmusic-MC/0.1")
+                    extraHeaders?.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                    }
                     if (current.startsWith(SbMusicConfig.apiBase()) && SbMusicConfig.token.isNotBlank()) {
                         setRequestProperty("Authorization", "Bearer ${SbMusicConfig.token}")
                     }
